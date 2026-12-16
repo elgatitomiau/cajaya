@@ -424,7 +424,10 @@ export function PosTerminal({ initialTransactions }: PosTerminalProps) {
     setActiveCharge(data);
   };
 
-  const handleGenerateStandQr = async (amount: number, note: string) => {
+  const handleGenerateStandQr = async (
+    amount: number,
+    note: string
+  ): Promise<CreateChargeResponse | null> => {
     primeSoundbox();
     setCreatingStandCharge(true);
     setStandError(null);
@@ -434,10 +437,11 @@ export function PosTerminal({ initialTransactions }: PosTerminalProps) {
 
     if (error || !data) {
       setStandError(error ?? "No se pudo generar el QR del mostrador.");
-      return;
+      return null;
     }
 
     setStandCharge(data);
+    return data;
   };
 
   const handleViewPendingQr = (tx: TransactionRecord) => {
@@ -787,6 +791,8 @@ export function PosTerminal({ initialTransactions }: PosTerminalProps) {
           standCharge={standCharge}
           creating={creatingStandCharge}
           errorMessage={standError}
+          initialAmount={numericAmount >= 1 ? String(numericAmount) : "50"}
+          initialConcept={concept}
           onGenerateStandQr={handleGenerateStandQr}
           onResetStandQr={() => {
             setStandCharge(null);

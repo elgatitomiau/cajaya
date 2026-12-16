@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { QRCodeSVG } from "qrcode.react";
 import {
   Building2,
@@ -20,7 +20,12 @@ interface CounterStandModalProps {
   standCharge: CreateChargeResponse | null;
   creating: boolean;
   errorMessage: string | null;
-  onGenerateStandQr: (amount: number, concept: string) => Promise<void>;
+  initialAmount?: string;
+  initialConcept?: string;
+  onGenerateStandQr: (
+    amount: number,
+    concept: string
+  ) => Promise<CreateChargeResponse | null>;
   onResetStandQr: () => void;
   onClose: () => void;
 }
@@ -32,34 +37,86 @@ export function CounterStandModal({
   standCharge,
   creating,
   errorMessage,
+  initialAmount = "50",
+  initialConcept = "",
   onGenerateStandQr,
   onResetStandQr,
   onClose,
 }: CounterStandModalProps) {
-  const [customAmount, setCustomAmount] = useState<string>("50");
-  const [customConcept, setCustomConcept] = useState<string>("");
+  const [customAmount, setCustomAmount] = useState<string>(initialAmount);
+  const [customConcept, setCustomConcept] = useState<string>(initialConcept);
+  const [localError, setLocalError] = useState<string | null>(null);
+  const [pendingPrint, setPendingPrint] = useState<boolean>(false);
+  const [loadedImageSrc, setLoadedImageSrc] = useState<string | null>(null);
 
   const destinationLabel = formatMerchantDestination(merchant);
   const parsedCustomAmount = Number.parseFloat(customAmount);
   const isCustomValid =
     Number.isFinite(parsedCustomAmount) && parsedCustomAmount >= 1;
 
-  const handlePrintPoster = () => {
-    if (typeof window !== "undefined") {
-      window.print();
+  const isQrReady = Boolean(
+    standCharge &&
+      (standCharge.qrString ||
+        (standCharge.qrImage && loadedImageSrc === standCharge.qrImage))
+  );
+
+  useEffect(() => {
+    if (!pendingPrint || !isQrReady) return;
+
+    let frame1 = 0;
+    let frame2 = 0;
+    let cancelled = false;
+
+    frame1 = window.requestAnimationFrame(() => {
+      frame2 = window.requestAnimationFrame(() => {
+        if (cancelled) return;
+        setPendingPrint(false);
+        window.print();
+      });
+    });
+
+    return () => {
+      cancelled = true;
+      window.cancelAnimationFrame(frame1);
+      window.cancelAnimationFrame(frame2);
+    };
+  }, [pendingPrint, isQrReady]);
+
+  const handlePrintPoster = async () => {
+    if (creating || pendingPrint) return;
+    setLocalError(null);
+
+    if (standCharge && (standCharge.qrString || standCharge.qrImage)) {
+      setPendingPrint(true);
+      return;
+    }
+
+    if (!isCustomValid) {
+      setLocalError(
+        "Ingresa un monto válido de al menos $1.00 MXN para generar e imprimir el cartel."
+      );
+      return;
+    }
+
+    const roundedAmount = Math.round(parsedCustomAmount * 100) / 100;
+    const created = await onGenerateStandQr(roundedAmount, customConcept.trim());
+    if (created && (created.qrString || created.qrImage)) {
+      setPendingPrint(true);
     }
   };
 
+  const displayedError = localError ?? errorMessage;
+
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-[#0A2540]/90 p-4 backdrop-blur-xs sm:p-6 print:static print:bg-white print:p-0"
+      className="fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-[#0A2540]/90 p-4 backdrop-blur-xs sm:p-6 print:static print:inset-auto print:block print:overflow-visible print:bg-white print:p-0"
       role="dialog"
       aria-modal="true"
       aria-labelledby="counter-stand-title"
     >
-      <div className="mx-auto flex w-full max-w-lg flex-col overflow-hidden rounded-2xl border border-[#E2E8F0] bg-white text-[#0A2540] print:max-w-none print:border-0">
+      <div className="mx-auto flex w-full max-w-lg flex-col overflow-hidden rounded-2xl border border-[#E2E8F0] bg-white text-[#0A2540] print:max-w-none print:rounded-xl print:border print:border-[#E2E8F0]">
         {/* Cabecera del cartel */}
-        <div className="flex items-center justify-between bg-[#0A2540] px-6 py-5 text-white">
+        <div className="flex items-center justify-between bg-[#0A2540] px-6 py-5 text-white print:border-b print:border-[#E2E8F0] print:bg-white print:text-[#0A2540]">
           <div>
             <p className="text-[11px] font-bold tracking-widest text-[#00A86B] uppercase">
               Cartel QR de Mostrador · CoDi 0% comisión
@@ -71,7 +128,7 @@ export function CounterStandModal({
               {merchant.businessName}
             </h2>
             {destinationLabel && (
-              <p className="mt-1 inline-flex items-center gap-1.5 text-xs font-medium text-slate-300">
+              <p className="mt-1 inline-flex items-center gap-1.5 text-xs font-medium text-slate-300 print:text-slate-600">
                 <Building2 className="h-3.5 w-3.5 text-[#00A86B]" />
                 Liquidación directa a {destinationLabel}
               </p>
@@ -96,11 +153,13 @@ export function CounterStandModal({
                 Escanea y paga al instante
               </p>
               <p className="mt-1 text-4xl font-extrabold tracking-tight text-[#0A2540] tabular-nums">
-                {formatMXN(standCharge.amount)}
+                {formatMXN(standCharge.amount)} MXN
               </p>
-              <p className="mt-1 text-sm font-semibold text-slate-600">
-                {standCharge.concept || "Cobro en mostrador"}
-              </p>
+              {standCharge.concept && (
+                <p className="mt-1 text-sm font-semibold text-slate-600">
+                  {standCharge.concept}
+                </p>
+              )}
 
               <div className="mt-5 rounded-2xl border border-[#E2E8F0] bg-white p-4">
                 {standCharge.qrImage ? (
@@ -108,6 +167,7 @@ export function CounterStandModal({
                   <img
                     src={standCharge.qrImage}
                     alt="Código QR CoDi del mostrador"
+                    onLoad={() => setLoadedImageSrc(standCharge.qrImage)}
                     className="h-64 w-64 object-contain"
                   />
                 ) : standCharge.qrString ? (
@@ -119,27 +179,39 @@ export function CounterStandModal({
                     fgColor="#0A2540"
                     includeMargin={false}
                   />
-                ) : null}
+                ) : (
+                  <div className="flex h-64 w-64 items-center justify-center rounded-xl bg-[#F5F7FA] p-4 text-xs text-slate-500">
+                    No se recibió código QR escaneable.
+                  </div>
+                )}
               </div>
 
-              <div className="mt-4 flex w-full items-center justify-between rounded-xl border border-emerald-200 bg-emerald-50/70 px-4 py-3">
+              <div className="mt-4 flex w-full items-center justify-between rounded-xl border border-emerald-200 bg-emerald-50/70 px-4 py-3 print:border-[#E2E8F0] print:bg-[#F5F7FA]">
                 <div className="flex items-center gap-2">
-                  <span className="relative flex h-2.5 w-2.5">
+                  <span className="no-print relative flex h-2.5 w-2.5">
                     <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-[#00A86B] opacity-75" />
                     <span className="relative inline-flex h-2.5 w-2.5 rounded-full bg-[#00A86B]" />
                   </span>
                   <span className="text-xs font-bold text-[#0A2540]">
-                    Esperando pago del cliente...
+                    <span className="print:hidden">
+                      Esperando pago del cliente...
+                    </span>
+                    <span className="hidden print:inline">
+                      Pago directo CoDi · 0% comisión
+                    </span>
                   </span>
                 </div>
-                <span className="text-xs font-bold text-[#00A86B] tabular-nums">
+                <span className="text-xs font-bold text-[#00A86B] tabular-nums print:text-[#0A2540]">
                   Ref. {standCharge.numRef}
                 </span>
               </div>
 
               <button
                 type="button"
-                onClick={onResetStandQr}
+                onClick={() => {
+                  setPendingPrint(false);
+                  onResetStandQr();
+                }}
                 className="no-print mt-4 w-full rounded-xl border border-[#E2E8F0] bg-[#F5F7FA] py-2.5 text-xs font-bold text-[#0A2540] transition hover:bg-slate-200/70"
               >
                 Cambiar monto del cartel
@@ -149,7 +221,7 @@ export function CounterStandModal({
             <div className="space-y-4">
               {/* Vista instructiva para el cliente */}
               <div className="rounded-2xl border border-[#E2E8F0] bg-[#F5F7FA] p-5">
-                <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-xl bg-white text-[#00A86B] border border-[#E2E8F0]">
+                <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-xl border border-[#E2E8F0] bg-white text-[#00A86B]">
                   <QrCode className="h-6 w-6" />
                 </div>
                 <h3 className="mt-3 text-base font-extrabold text-[#0A2540]">
@@ -175,6 +247,7 @@ export function CounterStandModal({
                       type="button"
                       disabled={creating}
                       onClick={() => {
+                        setLocalError(null);
                         setCustomAmount(String(amt));
                         void onGenerateStandQr(amt, customConcept.trim());
                       }}
@@ -191,7 +264,10 @@ export function CounterStandModal({
                     min="1"
                     step="0.01"
                     value={customAmount}
-                    onChange={(e) => setCustomAmount(e.target.value)}
+                    onChange={(e) => {
+                      setLocalError(null);
+                      setCustomAmount(e.target.value);
+                    }}
                     placeholder="Monto MXN (mín. $1.00)"
                     disabled={creating}
                     className="rounded-xl border border-[#E2E8F0] bg-[#F5F7FA] px-3 py-2.5 text-sm font-bold text-[#0A2540] tabular-nums focus:border-[#0A2540] focus:bg-white focus:outline-none"
@@ -207,21 +283,22 @@ export function CounterStandModal({
                   />
                 </div>
 
-                {errorMessage && (
+                {displayedError && (
                   <p className="text-xs font-semibold text-rose-700">
-                    {errorMessage}
+                    {displayedError}
                   </p>
                 )}
 
                 <button
                   type="button"
                   disabled={!isCustomValid || creating}
-                  onClick={() =>
+                  onClick={() => {
+                    setLocalError(null);
                     void onGenerateStandQr(
                       Math.round(parsedCustomAmount * 100) / 100,
                       customConcept.trim()
-                    )
-                  }
+                    );
+                  }}
                   className="flex w-full items-center justify-center gap-2 rounded-xl bg-[#00A86B] py-3 text-sm font-extrabold text-white transition hover:bg-[#00945E] disabled:cursor-not-allowed disabled:bg-slate-200 disabled:text-slate-400"
                 >
                   {creating ? (
@@ -256,11 +333,21 @@ export function CounterStandModal({
         <div className="no-print flex items-center justify-between gap-2 border-t border-[#E2E8F0] bg-[#F5F7FA] px-6 py-3.5">
           <button
             type="button"
-            onClick={handlePrintPoster}
-            className="inline-flex items-center gap-1.5 rounded-xl border border-[#E2E8F0] bg-white px-4 py-2 text-xs font-bold text-[#0A2540] transition hover:bg-slate-50"
+            disabled={creating || pendingPrint}
+            onClick={() => void handlePrintPoster()}
+            className="inline-flex items-center gap-1.5 rounded-xl border border-[#E2E8F0] bg-white px-4 py-2 text-xs font-bold text-[#0A2540] transition hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-60"
           >
-            <Printer className="h-3.5 w-3.5" />
-            Imprimir cartel
+            {creating || pendingPrint ? (
+              <>
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                Preparando QR...
+              </>
+            ) : (
+              <>
+                <Printer className="h-3.5 w-3.5" />
+                Imprimir cartel
+              </>
+            )}
           </button>
 
           <div className="flex items-center gap-2">

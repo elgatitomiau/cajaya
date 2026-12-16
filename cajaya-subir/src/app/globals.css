@@ -29,6 +29,8 @@
 @media print {
   body {
     background-color: #FFFFFF !important;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
   }
 
   .no-print {
