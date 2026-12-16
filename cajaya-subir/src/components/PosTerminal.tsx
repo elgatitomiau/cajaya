@@ -10,17 +10,28 @@ import {
 } from "react";
 import {
   AlertCircle,
+  Building2,
+  HelpCircle,
   Loader2,
+  PanelTop,
   QrCode,
+  RotateCw,
+  Settings2,
+  ShieldCheck,
   Volume2,
   VolumeX,
 } from "lucide-react";
 import {
+  DEFAULT_MERCHANT_PROFILE,
   addCancelledId,
+  formatMerchantDestination,
+  getMerchantProfileRaw,
   loadCancelledIds,
   loadPersistedLedger,
   loadVoiceMutedPreference,
   mergeLedgers,
+  parseMerchantProfile,
+  saveMerchantProfile,
   savePersistedLedger,
   saveVoiceMutedPreference,
   subscribeClientStorage,
@@ -29,14 +40,21 @@ import { formatMXN } from "@/lib/format";
 import { primeSoundbox, speakPaymentReceived } from "@/lib/soundbox";
 import type {
   CreateChargeResponse,
+  MerchantProfile,
   PaymentStatusResponse,
   TransactionRecord,
 } from "@/lib/types";
 import { BankStatementLedger } from "./BankStatementLedger";
 import { CajaYaLogo } from "./CajaYaLogo";
+import { CounterStandModal } from "./CounterStandModal";
+import { MerchantProfileModal } from "./MerchantProfileModal";
 import { NumericKeypad } from "./NumericKeypad";
 import { PaymentSuccessOverlay } from "./PaymentSuccessOverlay";
 import { QrPaymentModal } from "./QrPaymentModal";
+import {
+  MerchantOverviewSection,
+  QuickFlowStrip,
+} from "./ValueOverviewSection";
 
 interface PosTerminalProps {
   initialTransactions: TransactionRecord[];
@@ -61,6 +79,22 @@ export function PosTerminal({ initialTransactions }: PosTerminalProps) {
     () => false
   );
 
+  const merchantRaw = useSyncExternalStore(
+    subscribeClientStorage,
+    () => getMerchantProfileRaw(),
+    () => ""
+  );
+
+  const merchant: MerchantProfile = useMemo(() => {
+    if (!hydrated) return DEFAULT_MERCHANT_PROFILE;
+    return parseMerchantProfile(merchantRaw);
+  }, [hydrated, merchantRaw]);
+
+  const merchantDestination = useMemo(
+    () => formatMerchantDestination(merchant),
+    [merchant]
+  );
+
   const [creatingCharge, setCreatingCharge] = useState<boolean>(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
@@ -71,6 +105,15 @@ export function PosTerminal({ initialTransactions }: PosTerminalProps) {
     useState<TransactionRecord | null>(null);
   const [remoteTransactions, setRemoteTransactions] =
     useState<TransactionRecord[]>(initialTransactions);
+
+  const [showMerchantModal, setShowMerchantModal] = useState<boolean>(false);
+  const [showCounterStand, setShowCounterStand] = useState<boolean>(false);
+  const [standCharge, setStandCharge] = useState<CreateChargeResponse | null>(
+    null
+  );
+  const [creatingStandCharge, setCreatingStandCharge] =
+    useState<boolean>(false);
+  const [standError, setStandError] = useState<string | null>(null);
 
   const localLedgerRaw = useSyncExternalStore(
     subscribeClientStorage,
@@ -94,6 +137,17 @@ export function PosTerminal({ initialTransactions }: PosTerminalProps) {
     }
     return mergeLedgers(localRecords, remoteTransactions, loadCancelledIds());
   }, [hydrated, initialTransactions, localLedgerRaw, remoteTransactions]);
+
+  const lastConfirmedPayment = useMemo(() => {
+    const paid = transactions
+      .filter((tx) => tx.status === "PAGADO")
+      .sort((a, b) => {
+        const timeA = new Date(a.paidAt ?? a.createdAt).getTime();
+        const timeB = new Date(b.paidAt ?? b.createdAt).getTime();
+        return timeB - timeA;
+      });
+    return paid[0] ?? null;
+  }, [transactions]);
 
   const announcedIdsRef = useRef<Set<string>>(new Set());
 
@@ -182,7 +236,14 @@ export function PosTerminal({ initialTransactions }: PosTerminalProps) {
   // Soporte de teclado físico
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (activeCharge || paidTransaction) return;
+      if (
+        activeCharge ||
+        paidTransaction ||
+        showMerchantModal ||
+        showCounterStand
+      ) {
+        return;
+      }
       const tag = (e.target as HTMLElement | null)?.tagName;
       if (tag === "INPUT" || tag === "TEXTAREA") return;
 
@@ -206,6 +267,8 @@ export function PosTerminal({ initialTransactions }: PosTerminalProps) {
   }, [
     activeCharge,
     paidTransaction,
+    showMerchantModal,
+    showCounterStand,
     handleDigit,
     handleDecimal,
     handleBackspace,
@@ -215,6 +278,7 @@ export function PosTerminal({ initialTransactions }: PosTerminalProps) {
   const confirmPaymentReceived = useCallback(
     (tx: TransactionRecord, latestRemote?: TransactionRecord[]) => {
       setActiveCharge(null);
+      setStandCharge(null);
       setPaidTransaction(tx);
 
       if (latestRemote) {
@@ -230,23 +294,28 @@ export function PosTerminal({ initialTransactions }: PosTerminalProps) {
 
       if (!announcedIdsRef.current.has(tx.id)) {
         announcedIdsRef.current.add(tx.id);
-        speakPaymentReceived(tx.amount, { muted });
+        speakPaymentReceived(tx.amount, {
+          muted,
+          concept: tx.concept,
+        });
       }
     },
     [muted]
   );
 
-  // Polling cada 2 segundos a /api/pey/estado mientras el modal QR está abierto
+  // Polling cada 2 segundos a /api/pey/estado mientras algún QR esté abierto (modal o cartel)
+  const watchedChargeId =
+    activeCharge?.operationId ?? standCharge?.operationId ?? null;
+
   useEffect(() => {
-    if (!activeCharge) return;
+    if (!watchedChargeId) return;
 
     let cancelled = false;
-    const operationId = activeCharge.operationId;
 
     const checkStatus = async () => {
       try {
         const res = await fetch(
-          `/api/pey/estado?id=${encodeURIComponent(operationId)}`,
+          `/api/pey/estado?id=${encodeURIComponent(watchedChargeId)}`,
           { cache: "no-store" }
         );
         if (!res.ok) return;
@@ -276,35 +345,29 @@ export function PosTerminal({ initialTransactions }: PosTerminalProps) {
       cancelled = true;
       window.clearInterval(intervalId);
     };
-  }, [activeCharge, confirmPaymentReceived]);
+  }, [watchedChargeId, confirmPaymentReceived]);
 
-  const startCharge = async () => {
-    if (numericAmount < 1) {
-      setErrorMessage("Ingresa un monto de al menos $1.00 MXN para cobrar.");
-      return;
-    }
-
-    primeSoundbox();
-    setCreatingCharge(true);
-    setErrorMessage(null);
-
+  const requestCreateCharge = async (
+    amount: number,
+    note: string
+  ): Promise<{ data?: CreateChargeResponse; error?: string }> => {
     try {
       const response = await fetch("/api/pey/crear-cobro", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          amount: numericAmount,
-          concept: concept.trim(),
+          amount,
+          concept: note,
         }),
       });
 
       const data = (await response.json()) as CreateChargeResponse;
 
       if (!response.ok || !data.ok) {
-        setErrorMessage(
-          data.error ?? "No se pudo generar el cobro CoDi. Intenta de nuevo."
-        );
-        return;
+        return {
+          error:
+            data.error ?? "No se pudo generar el cobro CoDi. Intenta de nuevo.",
+        };
       }
 
       const newPendingRecord: TransactionRecord = {
@@ -328,14 +391,53 @@ export function PosTerminal({ initialTransactions }: PosTerminalProps) {
         loadCancelledIds()
       );
       savePersistedLedger(merged);
-      setActiveCharge(data);
+      return { data };
     } catch {
-      setErrorMessage(
-        "No hay conexión con el servidor. Verifica tu red e intenta nuevamente."
-      );
-    } finally {
-      setCreatingCharge(false);
+      return {
+        error:
+          "No hay conexión con el servidor. Verifica tu red e intenta nuevamente.",
+      };
     }
+  };
+
+  const startCharge = async () => {
+    if (numericAmount < 1) {
+      setErrorMessage("Ingresa un monto de al menos $1.00 MXN para cobrar.");
+      return;
+    }
+
+    primeSoundbox();
+    setCreatingCharge(true);
+    setErrorMessage(null);
+
+    const { data, error } = await requestCreateCharge(
+      numericAmount,
+      concept.trim()
+    );
+    setCreatingCharge(false);
+
+    if (error || !data) {
+      setErrorMessage(error ?? "No se pudo generar el cobro CoDi.");
+      return;
+    }
+
+    setActiveCharge(data);
+  };
+
+  const handleGenerateStandQr = async (amount: number, note: string) => {
+    primeSoundbox();
+    setCreatingStandCharge(true);
+    setStandError(null);
+
+    const { data, error } = await requestCreateCharge(amount, note);
+    setCreatingStandCharge(false);
+
+    if (error || !data) {
+      setStandError(error ?? "No se pudo generar el QR del mostrador.");
+      return;
+    }
+
+    setStandCharge(data);
   };
 
   const handleViewPendingQr = (tx: TransactionRecord) => {
@@ -359,6 +461,9 @@ export function PosTerminal({ initialTransactions }: PosTerminalProps) {
     addCancelledId(target.id);
     if (activeCharge?.operationId === target.id) {
       setActiveCharge(null);
+    }
+    if (standCharge?.operationId === target.id) {
+      setStandCharge(null);
     }
 
     const updatedLocal = loadPersistedLedger().filter(
@@ -387,7 +492,19 @@ export function PosTerminal({ initialTransactions }: PosTerminalProps) {
   const handleTestVoice = () => {
     primeSoundbox();
     const sample = numericAmount >= 1 ? numericAmount : 150;
-    speakPaymentReceived(sample, { muted: false });
+    speakPaymentReceived(sample, {
+      muted: false,
+      concept: concept.trim() || undefined,
+    });
+  };
+
+  const handleReplayLastAlert = () => {
+    if (!lastConfirmedPayment) return;
+    primeSoundbox();
+    speakPaymentReceived(lastConfirmedPayment.amount, {
+      muted: false,
+      concept: lastConfirmedPayment.concept,
+    });
   };
 
   const displayAmount = useMemo(() => {
@@ -404,51 +521,113 @@ export function PosTerminal({ initialTransactions }: PosTerminalProps) {
   return (
     <div className="mx-auto flex min-h-screen w-full max-w-2xl flex-col px-4 py-5 sm:px-6 sm:py-7">
       {/* Encabezado limpio de banca / POS */}
-      <header className="flex flex-wrap items-center justify-between gap-3 pb-5">
-        <CajaYaLogo />
+      <header
+        className={`${
+          showCounterStand ? "no-print " : ""
+        }flex flex-col gap-3 pb-5`}
+      >
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <CajaYaLogo />
 
-        <div className="flex items-center gap-2">
-          <button
-            type="button"
-            onClick={handleToggleMute}
-            className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-semibold transition ${
-              muted
-                ? "border-[#E2E8F0] bg-white text-slate-500 hover:text-[#0A2540]"
-                : "border-emerald-200 bg-emerald-50 text-[#0A2540]"
-            }`}
-            aria-label={
-              muted ? "Activar alertas de voz" : "Silenciar alertas de voz"
-            }
-          >
-            {muted ? (
-              <>
-                <VolumeX className="h-3.5 w-3.5 text-slate-400" />
-                Bocina silenciada
-              </>
-            ) : (
-              <>
-                <Volume2 className="h-3.5 w-3.5 text-[#00A86B]" />
-                Bocina activa
-              </>
+          <div className="no-print flex flex-wrap items-center gap-2">
+            <a
+              href="#como-funciona"
+              onClick={(e) => {
+                e.preventDefault();
+                document
+                  .getElementById("como-funciona")
+                  ?.scrollIntoView({ behavior: "smooth" });
+              }}
+              className="inline-flex items-center gap-1 rounded-full border border-[#E2E8F0] bg-white px-3 py-1.5 text-xs font-semibold text-[#0A2540] transition hover:bg-slate-50 active:scale-95"
+            >
+              <HelpCircle className="h-3.5 w-3.5 text-[#00A86B]" />
+              ¿Cómo funciona?
+            </a>
+
+            <button
+              type="button"
+              onClick={handleToggleMute}
+              className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-semibold transition ${
+                muted
+                  ? "border-[#E2E8F0] bg-white text-slate-500 hover:text-[#0A2540]"
+                  : "border-emerald-200 bg-emerald-50 text-[#0A2540]"
+              }`}
+              aria-label={
+                muted ? "Activar alertas de voz" : "Silenciar alertas de voz"
+              }
+            >
+              {muted ? (
+                <>
+                  <VolumeX className="h-3.5 w-3.5 text-slate-400" />
+                  Bocina silenciada
+                </>
+              ) : (
+                <>
+                  <Volume2 className="h-3.5 w-3.5 text-[#00A86B]" />
+                  Bocina activa
+                </>
+              )}
+            </button>
+
+            <button
+              type="button"
+              onClick={handleTestVoice}
+              className="rounded-full border border-[#E2E8F0] bg-white px-3 py-1.5 text-xs font-semibold text-[#0A2540] transition hover:bg-slate-50 active:scale-95"
+            >
+              Probar audio
+            </button>
+
+            <button
+              type="button"
+              onClick={handleReplayLastAlert}
+              disabled={!lastConfirmedPayment}
+              title={
+                lastConfirmedPayment
+                  ? `Repetir aviso de ${formatMXN(lastConfirmedPayment.amount)}`
+                  : "Aún no hay pagos confirmados"
+              }
+              className="inline-flex items-center gap-1 rounded-full border border-[#E2E8F0] bg-white px-3 py-1.5 text-xs font-semibold text-[#0A2540] transition hover:bg-slate-50 active:scale-95 disabled:cursor-not-allowed disabled:opacity-45"
+            >
+              <RotateCw className="h-3 w-3" />
+              Repetir último aviso
+            </button>
+          </div>
+        </div>
+
+        {/* Franja sutil del negocio y cuenta destino sin login */}
+        <div className="no-print flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#E2E8F0] bg-white px-3.5 py-2">
+          <div className="flex min-w-0 items-center gap-2 text-xs">
+            <Building2 className="h-3.5 w-3.5 shrink-0 text-[#00A86B]" />
+            <span className="truncate font-bold text-[#0A2540]">
+              {merchant.businessName}
+            </span>
+            {merchantDestination && (
+              <span className="truncate font-medium text-slate-500">
+                · {merchantDestination}
+              </span>
             )}
-          </button>
+          </div>
 
           <button
             type="button"
-            onClick={handleTestVoice}
-            className="rounded-full border border-[#E2E8F0] bg-white px-3 py-1.5 text-xs font-semibold text-[#0A2540] transition hover:bg-slate-50 active:scale-95"
+            onClick={() => setShowMerchantModal(true)}
+            className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-[#E2E8F0] bg-[#F5F7FA] px-2.5 py-1 text-[11px] font-bold text-[#0A2540] transition hover:border-slate-300 hover:bg-slate-200/60"
           >
-            Probar audio
+            <Settings2 className="h-3 w-3" />
+            Configurar negocio
           </button>
         </div>
       </header>
 
       {/* Cuerpo principal */}
       <main className="flex-1 space-y-5">
+        {/* Tira visual de 3 pasos para comprensión inmediata */}
+        <QuickFlowStrip />
+
         {/* Tarjeta del mostrador */}
         <section
           aria-label="Mostrador de cobro"
-          className="rounded-2xl border border-[#E2E8F0] bg-white p-5 sm:p-6"
+          className="no-print rounded-2xl border border-[#E2E8F0] bg-white p-5 sm:p-6"
         >
           {/* Pantalla de importe en azul marino bancario */}
           <div className="rounded-xl bg-[#0A2540] px-5 py-5 text-right text-white">
@@ -537,26 +716,87 @@ export function PosTerminal({ initialTransactions }: PosTerminalProps) {
               </>
             )}
           </button>
+
+          {/* Franja de interoperabilidad bancaria en México */}
+          <div className="mt-3.5 flex items-center justify-center gap-1.5 rounded-xl border border-[#E2E8F0] bg-[#F5F7FA] px-3 py-2 text-center">
+            <ShieldCheck className="h-3.5 w-3.5 shrink-0 text-[#00A86B]" />
+            <p className="text-[11px] font-semibold text-slate-600">
+              Compatible con CoDi en BBVA · Banorte · Santander · Nu · Mercado
+              Pago · Citibanamex
+            </p>
+          </div>
+
+          {/* Modo cartel para tableta o mostrador fijo */}
+          <button
+            type="button"
+            onClick={() => {
+              primeSoundbox();
+              setStandError(null);
+              setStandCharge(activeCharge);
+              setShowCounterStand(true);
+            }}
+            className="mt-2.5 flex w-full items-center justify-center gap-2 rounded-xl border border-[#E2E8F0] bg-white px-4 py-2.5 text-xs font-bold text-[#0A2540] transition hover:bg-[#F5F7FA] active:scale-[0.99]"
+          >
+            <PanelTop className="h-4 w-4 text-[#0A2540]" />
+            Cartel QR de Mostrador
+          </button>
         </section>
 
         {/* Estado de Cuenta y Movimientos */}
         <BankStatementLedger
           transactions={transactions}
+          merchant={merchant}
           hydrated={hydrated}
+          isHiddenForStandPrint={showCounterStand}
           onViewQr={handleViewPendingQr}
           onCancelPending={(tx) => void handleCancelPending(tx)}
         />
+
+        {/* Sección explicativa para comercios en México */}
+        <MerchantOverviewSection />
       </main>
 
       {/* Pie discreto de una sola línea */}
-      <footer className="mt-8 border-t border-[#E2E8F0] pt-4 text-center">
+      <footer
+        className={`${
+          showCounterStand ? "no-print " : ""
+        }mt-8 border-t border-[#E2E8F0] pt-4 text-center`}
+      >
         <p className="text-xs font-medium text-slate-500">
           CajaYa · Terminal CoDi con liquidación directa
         </p>
       </footer>
 
+      {/* Modal de configuración del negocio */}
+      {showMerchantModal && (
+        <MerchantProfileModal
+          initialProfile={merchant}
+          onSave={(updated) => {
+            saveMerchantProfile(updated);
+            setShowMerchantModal(false);
+          }}
+          onClose={() => setShowMerchantModal(false)}
+        />
+      )}
+
+      {/* Modal Cartel QR de Mostrador */}
+      {showCounterStand && (
+        <CounterStandModal
+          merchant={merchant}
+          standCharge={standCharge}
+          creating={creatingStandCharge}
+          errorMessage={standError}
+          onGenerateStandQr={handleGenerateStandQr}
+          onResetStandQr={() => {
+            setStandCharge(null);
+            setStandError(null);
+          }}
+          onClose={() => setShowCounterStand(false)}
+        />
+      )}
+
       {/* Modal QR */}
-      {activeCharge && (
+      {activeCharge && !showCounterStand && (
         <QrPaymentModal
           charge={activeCharge}
           onDismiss={() => setActiveCharge(null)}
@@ -571,7 +811,10 @@ export function PosTerminal({ initialTransactions }: PosTerminalProps) {
         <PaymentSuccessOverlay
           transaction={paidTransaction}
           onReplayVoice={() =>
-            speakPaymentReceived(paidTransaction.amount, { muted: false })
+            speakPaymentReceived(paidTransaction.amount, {
+              muted: false,
+              concept: paidTransaction.concept,
+            })
           }
           onDone={handleDoneAfterPayment}
         />

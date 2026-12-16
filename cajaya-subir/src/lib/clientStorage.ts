@@ -1,8 +1,15 @@
-import type { TransactionRecord } from "./types";
+import type { MerchantProfile, TransactionRecord } from "./types";
 
 const LEDGER_STORAGE_KEY = "cajaya:ledger:v1";
 const CANCELLED_IDS_KEY = "cajaya:cancelled:v1";
 const VOICE_MUTED_KEY = "cajaya:voice_muted:v1";
+const MERCHANT_PROFILE_KEY = "cajaya:merchant:v1";
+
+export const DEFAULT_MERCHANT_PROFILE: MerchantProfile = {
+  businessName: "Mostrador Principal",
+  bankName: "",
+  clabeLast4: "",
+};
 
 const COOKIE_VOICE_MUTED = "cajaya_voice_muted";
 const COOKIE_SESSION = "cajaya_session";
@@ -84,6 +91,71 @@ export function saveVoiceMutedPreference(muted: boolean): void {
   }
   setEssentialCookie(COOKIE_VOICE_MUTED, flag, 60 * 60 * 24 * 365);
   notifyClientStorageChanged();
+}
+
+export function getMerchantProfileRaw(): string {
+  if (typeof window === "undefined") return "";
+  try {
+    return window.localStorage.getItem(MERCHANT_PROFILE_KEY) ?? "";
+  } catch {
+    return "";
+  }
+}
+
+export function parseMerchantProfile(raw: string): MerchantProfile {
+  if (!raw) return DEFAULT_MERCHANT_PROFILE;
+  try {
+    const parsed = JSON.parse(raw) as Partial<MerchantProfile>;
+    const businessName =
+      typeof parsed.businessName === "string" && parsed.businessName.trim()
+        ? parsed.businessName.trim().slice(0, 50)
+        : DEFAULT_MERCHANT_PROFILE.businessName;
+    const bankName =
+      typeof parsed.bankName === "string"
+        ? parsed.bankName.trim().slice(0, 30)
+        : "";
+    const clabeLast4 =
+      typeof parsed.clabeLast4 === "string"
+        ? parsed.clabeLast4.replace(/\D/g, "").slice(0, 4)
+        : "";
+    return { businessName, bankName, clabeLast4 };
+  } catch {
+    return DEFAULT_MERCHANT_PROFILE;
+  }
+}
+
+export function loadMerchantProfile(): MerchantProfile {
+  return parseMerchantProfile(getMerchantProfileRaw());
+}
+
+export function saveMerchantProfile(profile: MerchantProfile): MerchantProfile {
+  const sanitized: MerchantProfile = {
+    businessName:
+      profile.businessName.trim().slice(0, 50) ||
+      DEFAULT_MERCHANT_PROFILE.businessName,
+    bankName: profile.bankName.trim().slice(0, 30),
+    clabeLast4: profile.clabeLast4.replace(/\D/g, "").slice(0, 4),
+  };
+
+  if (typeof window !== "undefined") {
+    try {
+      window.localStorage.setItem(
+        MERCHANT_PROFILE_KEY,
+        JSON.stringify(sanitized)
+      );
+    } catch {
+      // Ignorar fallo de cuota
+    }
+    notifyClientStorageChanged();
+  }
+  return sanitized;
+}
+
+export function formatMerchantDestination(profile: MerchantProfile): string {
+  const parts: string[] = [];
+  if (profile.bankName) parts.push(profile.bankName);
+  if (profile.clabeLast4) parts.push(`•••• ${profile.clabeLast4}`);
+  return parts.join(" · ");
 }
 
 export function loadCancelledIds(): Set<string> {

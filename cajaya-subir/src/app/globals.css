@@ -5,6 +5,10 @@
 }
 
 @layer base {
+  html {
+    scroll-behavior: smooth;
+  }
+
   body {
     font-family: var(--font-sans);
     background-color: #F5F7FA;
@@ -20,4 +24,14 @@
 
 .tabular-nums {
   font-variant-numeric: tabular-nums;
+}
+
+@media print {
+  body {
+    background-color: #FFFFFF !important;
+  }
+
+  .no-print {
+    display: none !important;
+  }
 }

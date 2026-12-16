@@ -66,3 +66,9 @@ export type TimeRangeFilter =
   | "ultimo_ano"
   | "ultimos_3_anos"
   | "ultimos_5_anos";
+
+export interface MerchantProfile {
+  businessName: string;
+  bankName: string;
+  clabeLast4: string;
+}
