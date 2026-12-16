@@ -1,9 +1,10 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { QRCodeSVG } from "qrcode.react";
 import {
   Building2,
+  CheckCircle2,
   Loader2,
   Printer,
   QrCode,
@@ -46,62 +47,15 @@ export function CounterStandModal({
   const [customAmount, setCustomAmount] = useState<string>(initialAmount);
   const [customConcept, setCustomConcept] = useState<string>(initialConcept);
   const [localError, setLocalError] = useState<string | null>(null);
-  const [pendingPrint, setPendingPrint] = useState<boolean>(false);
-  const [loadedImageSrc, setLoadedImageSrc] = useState<string | null>(null);
 
   const destinationLabel = formatMerchantDestination(merchant);
   const parsedCustomAmount = Number.parseFloat(customAmount);
   const isCustomValid =
     Number.isFinite(parsedCustomAmount) && parsedCustomAmount >= 1;
 
-  const isQrReady = Boolean(
-    standCharge &&
-      (standCharge.qrString ||
-        (standCharge.qrImage && loadedImageSrc === standCharge.qrImage))
-  );
-
-  useEffect(() => {
-    if (!pendingPrint || !isQrReady) return;
-
-    let frame1 = 0;
-    let frame2 = 0;
-    let cancelled = false;
-
-    frame1 = window.requestAnimationFrame(() => {
-      frame2 = window.requestAnimationFrame(() => {
-        if (cancelled) return;
-        setPendingPrint(false);
-        window.print();
-      });
-    });
-
-    return () => {
-      cancelled = true;
-      window.cancelAnimationFrame(frame1);
-      window.cancelAnimationFrame(frame2);
-    };
-  }, [pendingPrint, isQrReady]);
-
-  const handlePrintPoster = async () => {
-    if (creating || pendingPrint) return;
-    setLocalError(null);
-
-    if (standCharge && (standCharge.qrString || standCharge.qrImage)) {
-      setPendingPrint(true);
-      return;
-    }
-
-    if (!isCustomValid) {
-      setLocalError(
-        "Ingresa un monto válido de al menos $1.00 MXN para generar e imprimir el cartel."
-      );
-      return;
-    }
-
-    const roundedAmount = Math.round(parsedCustomAmount * 100) / 100;
-    const created = await onGenerateStandQr(roundedAmount, customConcept.trim());
-    if (created && (created.qrString || created.qrImage)) {
-      setPendingPrint(true);
+  const handlePrintSign = () => {
+    if (typeof window !== "undefined") {
+      window.print();
     }
   };
 
@@ -114,9 +68,10 @@ export function CounterStandModal({
       aria-modal="true"
       aria-labelledby="counter-stand-title"
     >
-      <div className="mx-auto flex w-full max-w-lg flex-col overflow-hidden rounded-2xl border border-[#E2E8F0] bg-white text-[#0A2540] print:max-w-none print:rounded-xl print:border print:border-[#E2E8F0]">
-        {/* Cabecera del cartel */}
-        <div className="flex items-center justify-between bg-[#0A2540] px-6 py-5 text-white print:border-b print:border-[#E2E8F0] print:bg-white print:text-[#0A2540]">
+      {/* Vista interactiva en pantalla (tableta / mostrador). Oculta el QR de un solo uso al imprimir */}
+      <div className="no-print mx-auto flex w-full max-w-lg flex-col overflow-hidden rounded-2xl border border-[#E2E8F0] bg-white text-[#0A2540]">
+        {/* Cabecera del modo mostrador */}
+        <div className="flex items-center justify-between bg-[#0A2540] px-6 py-5 text-white">
           <div>
             <p className="text-[11px] font-bold tracking-widest text-[#00A86B] uppercase">
               Cartel QR de Mostrador · CoDi 0% comisión
@@ -128,7 +83,7 @@ export function CounterStandModal({
               {merchant.businessName}
             </h2>
             {destinationLabel && (
-              <p className="mt-1 inline-flex items-center gap-1.5 text-xs font-medium text-slate-300 print:text-slate-600">
+              <p className="mt-1 inline-flex items-center gap-1.5 text-xs font-medium text-slate-300">
                 <Building2 className="h-3.5 w-3.5 text-[#00A86B]" />
                 Liquidación directa a {destinationLabel}
               </p>
@@ -138,14 +93,14 @@ export function CounterStandModal({
           <button
             type="button"
             onClick={onClose}
-            className="no-print rounded-lg p-2 text-slate-300 transition hover:bg-white/10 hover:text-white"
+            className="rounded-lg p-2 text-slate-300 transition hover:bg-white/10 hover:text-white"
             aria-label="Cerrar cartel de mostrador"
           >
             <X className="h-5 w-5" />
           </button>
         </div>
 
-        {/* Contenido principal del cartel */}
+        {/* Cuerpo interactivo en pantalla */}
         <div className="p-6 text-center">
           {standCharge ? (
             <div className="flex flex-col items-center">
@@ -167,7 +122,6 @@ export function CounterStandModal({
                   <img
                     src={standCharge.qrImage}
                     alt="Código QR CoDi del mostrador"
-                    onLoad={() => setLoadedImageSrc(standCharge.qrImage)}
                     className="h-64 w-64 object-contain"
                   />
                 ) : standCharge.qrString ? (
@@ -186,40 +140,32 @@ export function CounterStandModal({
                 )}
               </div>
 
-              <div className="mt-4 flex w-full items-center justify-between rounded-xl border border-emerald-200 bg-emerald-50/70 px-4 py-3 print:border-[#E2E8F0] print:bg-[#F5F7FA]">
+              <div className="mt-4 flex w-full items-center justify-between rounded-xl border border-emerald-200 bg-emerald-50/70 px-4 py-3">
                 <div className="flex items-center gap-2">
-                  <span className="no-print relative flex h-2.5 w-2.5">
+                  <span className="relative flex h-2.5 w-2.5">
                     <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-[#00A86B] opacity-75" />
                     <span className="relative inline-flex h-2.5 w-2.5 rounded-full bg-[#00A86B]" />
                   </span>
                   <span className="text-xs font-bold text-[#0A2540]">
-                    <span className="print:hidden">
-                      Esperando pago del cliente...
-                    </span>
-                    <span className="hidden print:inline">
-                      Pago directo CoDi · 0% comisión
-                    </span>
+                    Esperando pago del cliente...
                   </span>
                 </div>
-                <span className="text-xs font-bold text-[#00A86B] tabular-nums print:text-[#0A2540]">
+                <span className="text-xs font-bold text-[#00A86B] tabular-nums">
                   Ref. {standCharge.numRef}
                 </span>
               </div>
 
               <button
                 type="button"
-                onClick={() => {
-                  setPendingPrint(false);
-                  onResetStandQr();
-                }}
-                className="no-print mt-4 w-full rounded-xl border border-[#E2E8F0] bg-[#F5F7FA] py-2.5 text-xs font-bold text-[#0A2540] transition hover:bg-slate-200/70"
+                onClick={onResetStandQr}
+                className="mt-4 w-full rounded-xl border border-[#E2E8F0] bg-[#F5F7FA] py-2.5 text-xs font-bold text-[#0A2540] transition hover:bg-slate-200/70"
               >
-                Cambiar monto del cartel
+                Cambiar monto del cobro
               </button>
             </div>
           ) : (
             <div className="space-y-4">
-              {/* Vista instructiva para el cliente */}
+              {/* Vista instructiva para tableta en mostrador */}
               <div className="rounded-2xl border border-[#E2E8F0] bg-[#F5F7FA] p-5">
                 <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-xl border border-[#E2E8F0] bg-white text-[#00A86B]">
                   <QrCode className="h-6 w-6" />
@@ -229,15 +175,14 @@ export function CounterStandModal({
                 </h3>
                 <p className="mt-1.5 text-xs leading-relaxed text-slate-600">
                   1. Elige o ingresa el monto en el mostrador · 2. Abre tu app
-                  bancaria en México · 3. Escanea el código QR para confirmar al
-                  instante
+                  bancaria en México · 3. Escanea el QR dinámico en pantalla
                 </p>
               </div>
 
               {/* Generación rápida en tableta de mostrador */}
-              <div className="no-print space-y-3 rounded-2xl border border-[#E2E8F0] bg-white p-4 text-left">
+              <div className="space-y-3 rounded-2xl border border-[#E2E8F0] bg-white p-4 text-left">
                 <p className="text-xs font-bold tracking-wider text-slate-500 uppercase">
-                  Generar QR rápido en mostrador
+                  Generar QR dinámico en mostrador
                 </p>
 
                 <div className="grid grid-cols-4 gap-2">
@@ -318,7 +263,7 @@ export function CounterStandModal({
             </div>
           )}
 
-          {/* Pie de confianza bancaria del cartel */}
+          {/* Pie de confianza bancaria */}
           <div className="mt-4 flex items-center justify-center gap-1.5 rounded-xl border border-[#E2E8F0] bg-[#F5F7FA] px-3 py-2.5">
             <Smartphone className="h-3.5 w-3.5 shrink-0 text-[#00A86B]" />
             <p className="text-[11px] font-semibold text-slate-600">
@@ -330,24 +275,14 @@ export function CounterStandModal({
         </div>
 
         {/* Barra inferior */}
-        <div className="no-print flex items-center justify-between gap-2 border-t border-[#E2E8F0] bg-[#F5F7FA] px-6 py-3.5">
+        <div className="flex items-center justify-between gap-2 border-t border-[#E2E8F0] bg-[#F5F7FA] px-6 py-3.5">
           <button
             type="button"
-            disabled={creating || pendingPrint}
-            onClick={() => void handlePrintPoster()}
-            className="inline-flex items-center gap-1.5 rounded-xl border border-[#E2E8F0] bg-white px-4 py-2 text-xs font-bold text-[#0A2540] transition hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-60"
+            onClick={handlePrintSign}
+            className="inline-flex items-center gap-1.5 rounded-xl border border-[#E2E8F0] bg-white px-4 py-2 text-xs font-bold text-[#0A2540] transition hover:bg-slate-50"
           >
-            {creating || pendingPrint ? (
-              <>
-                <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                Preparando QR...
-              </>
-            ) : (
-              <>
-                <Printer className="h-3.5 w-3.5" />
-                Imprimir cartel
-              </>
-            )}
+            <Printer className="h-3.5 w-3.5" />
+            Imprimir letrero
           </button>
 
           <div className="flex items-center gap-2">
@@ -362,6 +297,61 @@ export function CounterStandModal({
             >
               Volver al cobrador
             </button>
+          </div>
+        </div>
+      </div>
+
+      {/* Letrero imprimible profesional (nunca imprime un QR dinámico de un solo uso) */}
+      <div className="hidden print:mx-auto print:block print:w-full print:max-w-lg print:overflow-hidden print:rounded-2xl print:border-2 print:border-[#0A2540] print:bg-white print:text-[#0A2540]">
+        <div className="border-b-2 border-[#0A2540] bg-[#0A2540] px-8 py-6 text-center text-white">
+          <p className="text-xs font-bold tracking-widest text-[#00A86B] uppercase">
+            Pago digital instantáneo
+          </p>
+          <h2 className="mt-2 text-3xl font-extrabold tracking-tight">
+            {merchant.businessName}
+          </h2>
+          {destinationLabel && (
+            <p className="mt-1.5 text-xs font-semibold text-slate-200">
+              Cuenta destino: {destinationLabel}
+            </p>
+          )}
+        </div>
+
+        <div className="px-8 py-8 text-center">
+          <div className="mx-auto inline-flex items-center gap-2 rounded-full border border-[#00A86B] bg-emerald-50 px-4 py-1.5 text-xs font-extrabold text-[#00A86B] uppercase">
+            <CheckCircle2 className="h-4 w-4" />
+            0% comisiones · Sin efectivo
+          </div>
+
+          <h3 className="mt-5 text-3xl font-extrabold tracking-tight text-[#0A2540]">
+            Aquí aceptamos CajaYa
+          </h3>
+          <p className="mt-2 text-base font-bold text-[#00A86B]">
+            Paga con CoDi desde tu banco · 0% comisiones
+          </p>
+
+          <div className="mt-6 grid grid-cols-1 gap-3 rounded-2xl border border-[#E2E8F0] bg-[#F5F7FA] p-5 text-left">
+            <p className="text-xs font-bold text-[#0A2540]">
+              1. Solicita tu cobro al cajero en mostrador.
+            </p>
+            <p className="text-xs font-bold text-[#0A2540]">
+              2. Abre tu aplicación bancaria y selecciona{" "}
+              <span className="underline">Pagar con CoDi</span>.
+            </p>
+            <p className="text-xs font-bold text-[#0A2540]">
+              3. Escanea el código QR de la pantalla y escucha la confirmación
+              al instante.
+            </p>
+          </div>
+
+          <div className="mt-6 rounded-xl border border-[#E2E8F0] px-4 py-3">
+            <p className="text-[11px] font-bold tracking-wider text-slate-500 uppercase">
+              Bancos y billeteras compatibles en México
+            </p>
+            <p className="mt-1 text-sm font-extrabold text-[#0A2540]">
+              BBVA · Banorte · Santander · Citibanamex · Nu · Mercado Pago ·
+              HSBC y más
+            </p>
           </div>
         </div>
       </div>

@@ -6,6 +6,7 @@ import {
   CheckCircle2,
   Clock,
   Download,
+  FileText,
   PiggyBank,
   Printer,
   QrCode,
@@ -36,18 +37,20 @@ interface BankStatementLedgerProps {
   transactions: TransactionRecord[];
   merchant: MerchantProfile;
   hydrated: boolean;
-  isHiddenForStandPrint?: boolean;
+  isHiddenForPrint?: boolean;
   onViewQr: (tx: TransactionRecord) => void;
   onCancelPending: (tx: TransactionRecord) => void;
+  onOpenReceipt: (tx: TransactionRecord) => void;
 }
 
 export function BankStatementLedger({
   transactions,
   merchant,
   hydrated,
-  isHiddenForStandPrint = false,
+  isHiddenForPrint = false,
   onViewQr,
   onCancelPending,
+  onOpenReceipt,
 }: BankStatementLedgerProps) {
   const [selectedRange, setSelectedRange] = useState<TimeRangeFilter>("hoy");
   const [exactDate, setExactDate] = useState<string>("");
@@ -141,7 +144,7 @@ export function BankStatementLedger({
     <section
       aria-labelledby="estado-cuenta-heading"
       className={`${
-        isHiddenForStandPrint ? "no-print " : ""
+        isHiddenForPrint ? "no-print " : ""
       }rounded-2xl border border-[#E2E8F0] bg-white p-5 sm:p-6`}
     >
       {/* Encabezado del estado de cuenta y acciones de exportación */}
@@ -425,8 +428,19 @@ export function BankStatementLedger({
                       </div>
                     </div>
 
-                    {/* Acciones para cobros pendientes */}
-                    {!isPaid && (
+                    {/* Acciones por estado: comprobante para liquidados, QR/cancelar para pendientes */}
+                    {isPaid ? (
+                      <div className="no-print mt-2.5 flex justify-end border-t border-slate-100 pt-2">
+                        <button
+                          type="button"
+                          onClick={() => onOpenReceipt(tx)}
+                          className="inline-flex items-center gap-1.5 rounded-lg border border-[#E2E8F0] bg-[#F5F7FA] px-3 py-1.5 text-xs font-semibold text-[#0A2540] transition hover:border-slate-300 hover:bg-slate-200/60 active:scale-95"
+                        >
+                          <FileText className="h-3.5 w-3.5 text-[#00A86B]" />
+                          Comprobante / PDF
+                        </button>
+                      </div>
+                    ) : (
                       <div className="no-print mt-2.5 flex flex-wrap items-center justify-end gap-2 border-t border-slate-100 pt-2.5">
                         <button
                           type="button"

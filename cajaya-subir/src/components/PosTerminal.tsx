@@ -49,6 +49,7 @@ import { CajaYaLogo } from "./CajaYaLogo";
 import { CounterStandModal } from "./CounterStandModal";
 import { MerchantProfileModal } from "./MerchantProfileModal";
 import { NumericKeypad } from "./NumericKeypad";
+import { PaymentReceiptModal } from "./PaymentReceiptModal";
 import { PaymentSuccessOverlay } from "./PaymentSuccessOverlay";
 import { QrPaymentModal } from "./QrPaymentModal";
 import {
@@ -114,6 +115,8 @@ export function PosTerminal({ initialTransactions }: PosTerminalProps) {
   const [creatingStandCharge, setCreatingStandCharge] =
     useState<boolean>(false);
   const [standError, setStandError] = useState<string | null>(null);
+  const [receiptTransaction, setReceiptTransaction] =
+    useState<TransactionRecord | null>(null);
 
   const localLedgerRaw = useSyncExternalStore(
     subscribeClientStorage,
@@ -240,7 +243,8 @@ export function PosTerminal({ initialTransactions }: PosTerminalProps) {
         activeCharge ||
         paidTransaction ||
         showMerchantModal ||
-        showCounterStand
+        showCounterStand ||
+        receiptTransaction
       ) {
         return;
       }
@@ -269,6 +273,7 @@ export function PosTerminal({ initialTransactions }: PosTerminalProps) {
     paidTransaction,
     showMerchantModal,
     showCounterStand,
+    receiptTransaction,
     handleDigit,
     handleDecimal,
     handleBackspace,
@@ -527,7 +532,7 @@ export function PosTerminal({ initialTransactions }: PosTerminalProps) {
       {/* Encabezado limpio de banca / POS */}
       <header
         className={`${
-          showCounterStand ? "no-print " : ""
+          showCounterStand || receiptTransaction ? "no-print " : ""
         }flex flex-col gap-3 pb-5`}
       >
         <div className="flex flex-wrap items-center justify-between gap-3">
@@ -752,9 +757,10 @@ export function PosTerminal({ initialTransactions }: PosTerminalProps) {
           transactions={transactions}
           merchant={merchant}
           hydrated={hydrated}
-          isHiddenForStandPrint={showCounterStand}
+          isHiddenForPrint={showCounterStand || Boolean(receiptTransaction)}
           onViewQr={handleViewPendingQr}
           onCancelPending={(tx) => void handleCancelPending(tx)}
+          onOpenReceipt={(tx) => setReceiptTransaction(tx)}
         />
 
         {/* Sección explicativa para comercios en México */}
@@ -764,7 +770,7 @@ export function PosTerminal({ initialTransactions }: PosTerminalProps) {
       {/* Pie discreto de una sola línea */}
       <footer
         className={`${
-          showCounterStand ? "no-print " : ""
+          showCounterStand || receiptTransaction ? "no-print " : ""
         }mt-8 border-t border-[#E2E8F0] pt-4 text-center`}
       >
         <p className="text-xs font-medium text-slate-500">
@@ -817,13 +823,24 @@ export function PosTerminal({ initialTransactions }: PosTerminalProps) {
       {paidTransaction && (
         <PaymentSuccessOverlay
           transaction={paidTransaction}
+          hiddenForPrint={Boolean(receiptTransaction)}
           onReplayVoice={() =>
             speakPaymentReceived(paidTransaction.amount, {
               muted: false,
               concept: paidTransaction.concept,
             })
           }
+          onOpenReceipt={() => setReceiptTransaction(paidTransaction)}
           onDone={handleDoneAfterPayment}
+        />
+      )}
+
+      {/* Comprobante imprimible / PDF */}
+      {receiptTransaction && (
+        <PaymentReceiptModal
+          transaction={receiptTransaction}
+          merchant={merchant}
+          onClose={() => setReceiptTransaction(null)}
         />
       )}
     </div>

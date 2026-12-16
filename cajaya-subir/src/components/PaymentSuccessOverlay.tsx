@@ -1,23 +1,29 @@
 "use client";
 
-import { ArrowRight, CheckCircle2, Volume2 } from "lucide-react";
+import { ArrowRight, CheckCircle2, FileText, Volume2 } from "lucide-react";
 import { formatMXN, formatStatementDateTime } from "@/lib/format";
 import type { TransactionRecord } from "@/lib/types";
 
 interface PaymentSuccessOverlayProps {
   transaction: TransactionRecord;
+  hiddenForPrint?: boolean;
   onReplayVoice: () => void;
+  onOpenReceipt: () => void;
   onDone: () => void;
 }
 
 export function PaymentSuccessOverlay({
   transaction,
+  hiddenForPrint = false,
   onReplayVoice,
+  onOpenReceipt,
   onDone,
 }: PaymentSuccessOverlayProps) {
   return (
     <div
-      className="fixed inset-0 z-50 flex flex-col items-center justify-center bg-[#00A86B] p-6 text-white"
+      className={`${
+        hiddenForPrint ? "no-print " : ""
+      }fixed inset-0 z-50 flex flex-col items-center justify-center bg-[#00A86B] p-6 text-white`}
       role="alertdialog"
       aria-modal="true"
       aria-labelledby="payment-success-title"
@@ -65,7 +71,7 @@ export function PaymentSuccessOverlay({
         </div>
 
         {/* Acciones */}
-        <div className="mt-7 flex w-full flex-col gap-3">
+        <div className="mt-7 flex w-full flex-col gap-2.5">
           <button
             type="button"
             onClick={onDone}
@@ -75,14 +81,25 @@ export function PaymentSuccessOverlay({
             <ArrowRight className="h-5 w-5" />
           </button>
 
-          <button
-            type="button"
-            onClick={onReplayVoice}
-            className="inline-flex w-full items-center justify-center gap-2 rounded-xl border border-white/35 bg-white/10 px-5 py-3 text-sm font-semibold text-white transition hover:bg-white/20 active:scale-[0.98]"
-          >
-            <Volume2 className="h-4 w-4" />
-            Probar audio nuevamente
-          </button>
+          <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+            <button
+              type="button"
+              onClick={onOpenReceipt}
+              className="inline-flex w-full items-center justify-center gap-2 rounded-xl border border-white/35 bg-white/15 px-4 py-3 text-xs font-bold text-white transition hover:bg-white/25 active:scale-[0.98]"
+            >
+              <FileText className="h-4 w-4" />
+              Comprobante / PDF
+            </button>
+
+            <button
+              type="button"
+              onClick={onReplayVoice}
+              className="inline-flex w-full items-center justify-center gap-2 rounded-xl border border-white/35 bg-white/10 px-4 py-3 text-xs font-bold text-white transition hover:bg-white/20 active:scale-[0.98]"
+            >
+              <Volume2 className="h-4 w-4" />
+              Probar audio nuevamente
+            </button>
+          </div>
         </div>
       </div>
     </div>
