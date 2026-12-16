@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { Building2, Store, X } from "lucide-react";
+import { Building2, CheckCircle2, Printer, Store, X } from "lucide-react";
 import {
   DEFAULT_MERCHANT_PROFILE,
   formatMerchantDestination,
@@ -51,14 +51,21 @@ export function MerchantProfileModal({
     onSave(previewProfile);
   };
 
+  const handlePrintCounterSign = () => {
+    if (typeof window !== "undefined") {
+      window.print();
+    }
+  };
+
   return (
     <div
-      className="no-print fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-[#0A2540]/80 p-4 backdrop-blur-xs"
+      className="fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-[#0A2540]/80 p-4 backdrop-blur-xs print:static print:inset-auto print:block print:overflow-visible print:bg-white print:p-0"
       role="dialog"
       aria-modal="true"
       aria-labelledby="merchant-modal-title"
     >
-      <div className="w-full max-w-md overflow-hidden rounded-2xl border border-[#E2E8F0] bg-white text-[#0A2540]">
+      {/* Cuadro interactivo de configuración (oculto al imprimir el letrero) */}
+      <div className="no-print w-full max-w-md overflow-hidden rounded-2xl border border-[#E2E8F0] bg-white text-[#0A2540]">
         {/* Encabezado */}
         <div className="flex items-center justify-between border-b border-[#E2E8F0] bg-[#F5F7FA] px-5 py-4">
           <div className="flex items-center gap-2.5">
@@ -196,6 +203,73 @@ export function MerchantProfileModal({
             </button>
           </div>
         </form>
+
+        {/* Pie del modal para imprimir letrero de mostrador */}
+        <div className="border-t border-[#E2E8F0] bg-[#F5F7FA] px-5 py-3.5">
+          <button
+            type="button"
+            onClick={handlePrintCounterSign}
+            className="inline-flex w-full items-center justify-center gap-2 rounded-xl border border-[#E2E8F0] bg-white py-2.5 text-xs font-bold text-[#0A2540] transition hover:bg-slate-50 active:scale-[0.99]"
+          >
+            <Printer className="h-4 w-4 text-[#0A2540]" />
+            Imprimir letrero de mostrador
+          </button>
+        </div>
+      </div>
+
+      {/* Letrero limpio de marca para mostrador al imprimir (sin QR de un solo uso) */}
+      <div className="hidden print:mx-auto print:block print:w-full print:max-w-lg print:overflow-hidden print:rounded-2xl print:border-2 print:border-[#0A2540] print:bg-white print:text-[#0A2540]">
+        <div className="border-b-2 border-[#0A2540] bg-[#0A2540] px-8 py-6 text-center text-white">
+          <p className="text-xs font-bold tracking-widest text-[#00A86B] uppercase">
+            Pago digital instantáneo
+          </p>
+          <h2 className="mt-2 text-3xl font-extrabold tracking-tight">
+            {previewProfile.businessName}
+          </h2>
+          {previewDestination && (
+            <p className="mt-1.5 text-xs font-semibold text-slate-200">
+              Cuenta destino: {previewDestination}
+            </p>
+          )}
+        </div>
+
+        <div className="px-8 py-8 text-center">
+          <div className="mx-auto inline-flex items-center gap-2 rounded-full border border-[#00A86B] bg-emerald-50 px-4 py-1.5 text-xs font-extrabold text-[#00A86B] uppercase">
+            <CheckCircle2 className="h-4 w-4" />
+            0% comisiones · Sin efectivo
+          </div>
+
+          <h3 className="mt-5 text-3xl font-extrabold tracking-tight text-[#0A2540]">
+            Aquí aceptamos CajaYa
+          </h3>
+          <p className="mt-2 text-base font-bold text-[#00A86B]">
+            Paga con CoDi desde tu banco · 0% comisiones
+          </p>
+
+          <div className="mt-6 grid grid-cols-1 gap-3 rounded-2xl border border-[#E2E8F0] bg-[#F5F7FA] p-5 text-left">
+            <p className="text-xs font-bold text-[#0A2540]">
+              1. Solicita tu cobro al cajero en mostrador.
+            </p>
+            <p className="text-xs font-bold text-[#0A2540]">
+              2. Abre tu aplicación bancaria y selecciona{" "}
+              <span className="underline">Pagar con CoDi</span>.
+            </p>
+            <p className="text-xs font-bold text-[#0A2540]">
+              3. Escanea el código QR de la pantalla y escucha la confirmación
+              al instante.
+            </p>
+          </div>
+
+          <div className="mt-6 rounded-xl border border-[#E2E8F0] px-4 py-3">
+            <p className="text-[11px] font-bold tracking-wider text-slate-500 uppercase">
+              Bancos y billeteras compatibles en México
+            </p>
+            <p className="mt-1 text-sm font-extrabold text-[#0A2540]">
+              BBVA · Banorte · Santander · Citibanamex · Nu · Mercado Pago ·
+              HSBC y más
+            </p>
+          </div>
+        </div>
       </div>
     </div>
   );

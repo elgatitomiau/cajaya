@@ -13,7 +13,6 @@ import {
   Building2,
   HelpCircle,
   Loader2,
-  PanelTop,
   QrCode,
   RotateCw,
   Settings2,
@@ -46,7 +45,6 @@ import type {
 } from "@/lib/types";
 import { BankStatementLedger } from "./BankStatementLedger";
 import { CajaYaLogo } from "./CajaYaLogo";
-import { CounterStandModal } from "./CounterStandModal";
 import { MerchantProfileModal } from "./MerchantProfileModal";
 import { NumericKeypad } from "./NumericKeypad";
 import { PaymentReceiptModal } from "./PaymentReceiptModal";
@@ -108,13 +106,6 @@ export function PosTerminal({ initialTransactions }: PosTerminalProps) {
     useState<TransactionRecord[]>(initialTransactions);
 
   const [showMerchantModal, setShowMerchantModal] = useState<boolean>(false);
-  const [showCounterStand, setShowCounterStand] = useState<boolean>(false);
-  const [standCharge, setStandCharge] = useState<CreateChargeResponse | null>(
-    null
-  );
-  const [creatingStandCharge, setCreatingStandCharge] =
-    useState<boolean>(false);
-  const [standError, setStandError] = useState<string | null>(null);
   const [receiptTransaction, setReceiptTransaction] =
     useState<TransactionRecord | null>(null);
 
@@ -243,7 +234,6 @@ export function PosTerminal({ initialTransactions }: PosTerminalProps) {
         activeCharge ||
         paidTransaction ||
         showMerchantModal ||
-        showCounterStand ||
         receiptTransaction
       ) {
         return;
@@ -272,7 +262,6 @@ export function PosTerminal({ initialTransactions }: PosTerminalProps) {
     activeCharge,
     paidTransaction,
     showMerchantModal,
-    showCounterStand,
     receiptTransaction,
     handleDigit,
     handleDecimal,
@@ -283,7 +272,6 @@ export function PosTerminal({ initialTransactions }: PosTerminalProps) {
   const confirmPaymentReceived = useCallback(
     (tx: TransactionRecord, latestRemote?: TransactionRecord[]) => {
       setActiveCharge(null);
-      setStandCharge(null);
       setPaidTransaction(tx);
 
       if (latestRemote) {
@@ -308,19 +296,17 @@ export function PosTerminal({ initialTransactions }: PosTerminalProps) {
     [muted]
   );
 
-  // Polling cada 2 segundos a /api/pey/estado mientras algún QR esté abierto (modal o cartel)
-  const watchedChargeId =
-    activeCharge?.operationId ?? standCharge?.operationId ?? null;
-
+  // Polling cada 2 segundos a /api/pey/estado mientras el modal QR está abierto
   useEffect(() => {
-    if (!watchedChargeId) return;
+    if (!activeCharge) return;
 
     let cancelled = false;
+    const operationId = activeCharge.operationId;
 
     const checkStatus = async () => {
       try {
         const res = await fetch(
-          `/api/pey/estado?id=${encodeURIComponent(watchedChargeId)}`,
+          `/api/pey/estado?id=${encodeURIComponent(operationId)}`,
           { cache: "no-store" }
         );
         if (!res.ok) return;
@@ -350,29 +336,35 @@ export function PosTerminal({ initialTransactions }: PosTerminalProps) {
       cancelled = true;
       window.clearInterval(intervalId);
     };
-  }, [watchedChargeId, confirmPaymentReceived]);
+  }, [activeCharge, confirmPaymentReceived]);
 
-  const requestCreateCharge = async (
-    amount: number,
-    note: string
-  ): Promise<{ data?: CreateChargeResponse; error?: string }> => {
+  const startCharge = async () => {
+    if (numericAmount < 1) {
+      setErrorMessage("Ingresa un monto de al menos $1.00 MXN para cobrar.");
+      return;
+    }
+
+    primeSoundbox();
+    setCreatingCharge(true);
+    setErrorMessage(null);
+
     try {
       const response = await fetch("/api/pey/crear-cobro", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          amount,
-          concept: note,
+          amount: numericAmount,
+          concept: concept.trim(),
         }),
       });
 
       const data = (await response.json()) as CreateChargeResponse;
 
       if (!response.ok || !data.ok) {
-        return {
-          error:
-            data.error ?? "No se pudo generar el cobro CoDi. Intenta de nuevo.",
-        };
+        setErrorMessage(
+          data.error ?? "No se pudo generar el cobro CoDi. Intenta de nuevo."
+        );
+        return;
       }
 
       const newPendingRecord: TransactionRecord = {
@@ -396,57 +388,14 @@ export function PosTerminal({ initialTransactions }: PosTerminalProps) {
         loadCancelledIds()
       );
       savePersistedLedger(merged);
-      return { data };
+      setActiveCharge(data);
     } catch {
-      return {
-        error:
-          "No hay conexión con el servidor. Verifica tu red e intenta nuevamente.",
-      };
+      setErrorMessage(
+        "No hay conexión con el servidor. Verifica tu red e intenta nuevamente."
+      );
+    } finally {
+      setCreatingCharge(false);
     }
-  };
-
-  const startCharge = async () => {
-    if (numericAmount < 1) {
-      setErrorMessage("Ingresa un monto de al menos $1.00 MXN para cobrar.");
-      return;
-    }
-
-    primeSoundbox();
-    setCreatingCharge(true);
-    setErrorMessage(null);
-
-    const { data, error } = await requestCreateCharge(
-      numericAmount,
-      concept.trim()
-    );
-    setCreatingCharge(false);
-
-    if (error || !data) {
-      setErrorMessage(error ?? "No se pudo generar el cobro CoDi.");
-      return;
-    }
-
-    setActiveCharge(data);
-  };
-
-  const handleGenerateStandQr = async (
-    amount: number,
-    note: string
-  ): Promise<CreateChargeResponse | null> => {
-    primeSoundbox();
-    setCreatingStandCharge(true);
-    setStandError(null);
-
-    const { data, error } = await requestCreateCharge(amount, note);
-    setCreatingStandCharge(false);
-
-    if (error || !data) {
-      setStandError(error ?? "No se pudo generar el QR del mostrador.");
-      return null;
-    }
-
-    setStandCharge(data);
-    return data;
   };
 
   const handleViewPendingQr = (tx: TransactionRecord) => {
@@ -470,9 +419,6 @@ export function PosTerminal({ initialTransactions }: PosTerminalProps) {
     addCancelledId(target.id);
     if (activeCharge?.operationId === target.id) {
       setActiveCharge(null);
-    }
-    if (standCharge?.operationId === target.id) {
-      setStandCharge(null);
     }
 
     const updatedLocal = loadPersistedLedger().filter(
@@ -527,12 +473,16 @@ export function PosTerminal({ initialTransactions }: PosTerminalProps) {
     return `$${intFormatted}.${decPart}`;
   }, [amountInput, numericAmount]);
 
+  const isModalPrintOpen = Boolean(
+    showMerchantModal || activeCharge || receiptTransaction
+  );
+
   return (
     <div className="mx-auto flex min-h-screen w-full max-w-2xl flex-col px-4 py-5 sm:px-6 sm:py-7">
       {/* Encabezado limpio de banca / POS */}
       <header
         className={`${
-          showCounterStand || receiptTransaction ? "no-print " : ""
+          isModalPrintOpen ? "no-print " : ""
         }flex flex-col gap-3 pb-5`}
       >
         <div className="flex flex-wrap items-center justify-between gap-3">
@@ -735,21 +685,6 @@ export function PosTerminal({ initialTransactions }: PosTerminalProps) {
               HSBC y más).
             </p>
           </div>
-
-          {/* Modo cartel para tableta o mostrador fijo */}
-          <button
-            type="button"
-            onClick={() => {
-              primeSoundbox();
-              setStandError(null);
-              setStandCharge(activeCharge);
-              setShowCounterStand(true);
-            }}
-            className="mt-2.5 flex w-full items-center justify-center gap-2 rounded-xl border border-[#E2E8F0] bg-white px-4 py-2.5 text-xs font-bold text-[#0A2540] transition hover:bg-[#F5F7FA] active:scale-[0.99]"
-          >
-            <PanelTop className="h-4 w-4 text-[#0A2540]" />
-            Cartel QR de Mostrador
-          </button>
         </section>
 
         {/* Estado de Cuenta y Movimientos */}
@@ -757,7 +692,7 @@ export function PosTerminal({ initialTransactions }: PosTerminalProps) {
           transactions={transactions}
           merchant={merchant}
           hydrated={hydrated}
-          isHiddenForPrint={showCounterStand || Boolean(receiptTransaction)}
+          isHiddenForPrint={isModalPrintOpen}
           onViewQr={handleViewPendingQr}
           onCancelPending={(tx) => void handleCancelPending(tx)}
           onOpenReceipt={(tx) => setReceiptTransaction(tx)}
@@ -770,7 +705,7 @@ export function PosTerminal({ initialTransactions }: PosTerminalProps) {
       {/* Pie discreto de una sola línea */}
       <footer
         className={`${
-          showCounterStand || receiptTransaction ? "no-print " : ""
+          isModalPrintOpen ? "no-print " : ""
         }mt-8 border-t border-[#E2E8F0] pt-4 text-center`}
       >
         <p className="text-xs font-medium text-slate-500">
@@ -790,28 +725,11 @@ export function PosTerminal({ initialTransactions }: PosTerminalProps) {
         />
       )}
 
-      {/* Modal Cartel QR de Mostrador */}
-      {showCounterStand && (
-        <CounterStandModal
-          merchant={merchant}
-          standCharge={standCharge}
-          creating={creatingStandCharge}
-          errorMessage={standError}
-          initialAmount={numericAmount >= 1 ? String(numericAmount) : "50"}
-          initialConcept={concept}
-          onGenerateStandQr={handleGenerateStandQr}
-          onResetStandQr={() => {
-            setStandCharge(null);
-            setStandError(null);
-          }}
-          onClose={() => setShowCounterStand(false)}
-        />
-      )}
-
       {/* Modal QR */}
-      {activeCharge && !showCounterStand && (
+      {activeCharge && (
         <QrPaymentModal
           charge={activeCharge}
+          merchant={merchant}
           onDismiss={() => setActiveCharge(null)}
           onCancelCharge={() =>
             void handleCancelPending({ id: activeCharge.operationId })
