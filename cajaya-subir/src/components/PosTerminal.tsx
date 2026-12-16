@@ -152,6 +152,11 @@ export function PosTerminal({ initialTransactions }: PosTerminalProps) {
       initialTransactions,
       loadCancelledIds()
     );
+    for (const item of merged) {
+      if (item.status === "PAGADO") {
+        announcedIdsRef.current.add(item.id);
+      }
+    }
     savePersistedLedger(merged);
 
     fetch("/api/pey/estado", { cache: "no-store" })
@@ -166,6 +171,11 @@ export function PosTerminal({ initialTransactions }: PosTerminalProps) {
           data.transactions,
           loadCancelledIds()
         );
+        for (const item of refreshed) {
+          if (item.status === "PAGADO") {
+            announcedIdsRef.current.add(item.id);
+          }
+        }
         savePersistedLedger(refreshed);
       })
       .catch(() => {});
@@ -337,6 +347,61 @@ export function PosTerminal({ initialTransactions }: PosTerminalProps) {
       window.clearInterval(intervalId);
     };
   }, [activeCharge, confirmPaymentReceived]);
+
+  // Sondeo en segundo plano cuando hay cobros PENDIENTE aunque el modal QR esté minimizado
+  const hasPendingTransactions = useMemo(
+    () => transactions.some((tx) => tx.status === "PENDIENTE"),
+    [transactions]
+  );
+
+  useEffect(() => {
+    if (activeCharge || !hasPendingTransactions) return;
+
+    let cancelled = false;
+
+    const checkPendingInBackground = async () => {
+      try {
+        const res = await fetch("/api/pey/estado", { cache: "no-store" });
+        if (!res.ok) return;
+        const data = (await res.json()) as PaymentStatusResponse;
+        if (cancelled || !data.ok || !data.transactions) return;
+
+        const currentLocal = loadPersistedLedger();
+        const pendingIds = new Set(
+          currentLocal
+            .filter((item) => item.status === "PENDIENTE")
+            .map((item) => item.id)
+        );
+
+        const newlySettled = data.transactions.find(
+          (remoteTx) =>
+            remoteTx.status === "PAGADO" &&
+            pendingIds.has(remoteTx.id) &&
+            !announcedIdsRef.current.has(remoteTx.id)
+        );
+
+        if (newlySettled) {
+          confirmPaymentReceived(newlySettled, data.transactions);
+        } else {
+          setRemoteTransactions(data.transactions);
+          const merged = mergeLedgers(
+            currentLocal,
+            data.transactions,
+            loadCancelledIds()
+          );
+          savePersistedLedger(merged);
+        }
+      } catch {
+        // Reintentar en el siguiente intervalo
+      }
+    };
+
+    const intervalId = window.setInterval(checkPendingInBackground, 3000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(intervalId);
+    };
+  }, [activeCharge, hasPendingTransactions, confirmPaymentReceived]);
 
   const startCharge = async () => {
     if (numericAmount < 1) {
@@ -742,12 +807,13 @@ export function PosTerminal({ initialTransactions }: PosTerminalProps) {
         <PaymentSuccessOverlay
           transaction={paidTransaction}
           hiddenForPrint={Boolean(receiptTransaction)}
-          onReplayVoice={() =>
+          onReplayVoice={() => {
+            primeSoundbox();
             speakPaymentReceived(paidTransaction.amount, {
               muted: false,
               concept: paidTransaction.concept,
-            })
-          }
+            });
+          }}
           onOpenReceipt={() => setReceiptTransaction(paidTransaction)}
           onDone={handleDoneAfterPayment}
         />

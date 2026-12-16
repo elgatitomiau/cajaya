@@ -1,8 +1,34 @@
 import { formatSpokenAmount } from "./format";
 
 let sharedAudioCtx: AudioContext | null = null;
+// Referencias a nivel de módulo para evitar que el Garbage Collector de Chrome corte la voz
+let activeUtterance: SpeechSynthesisUtterance | null = null;
+let silentUnlockUtterance: SpeechSynthesisUtterance | null = null;
+let pendingSpeakTimer: number | null = null;
+let voicesHookAttached = false;
 
 const DEFAULT_CONCEPT = "cobro en mostrador";
+
+function ensureVoicesLoaded(): SpeechSynthesisVoice[] {
+  if (typeof window === "undefined" || !("speechSynthesis" in window)) {
+    return [];
+  }
+  const synth = window.speechSynthesis;
+  if (!voicesHookAttached) {
+    voicesHookAttached = true;
+    try {
+      synth.addEventListener("voiceschanged", () => {
+        synth.getVoices();
+      });
+    } catch {
+      // Algunos navegadores antiguos usan onvoiceschanged
+      synth.onvoiceschanged = () => {
+        synth.getVoices();
+      };
+    }
+  }
+  return synth.getVoices();
+}
 
 function getAudioContext(): AudioContext | null {
   if (typeof window === "undefined") return null;
@@ -21,18 +47,55 @@ function getAudioContext(): AudioContext | null {
 }
 
 /**
- * Desbloquea la reproducción de audio/voz en navegadores móviles
- * durante el gesto de usuario al presionar Cobrar.
+ * Desbloquea de forma permanente tanto Web Audio API como window.speechSynthesis
+ * durante un gesto explícito del usuario (ej. clic en "Cobrar con CoDi" o "Probar audio").
  */
 export function primeSoundbox(): void {
   if (typeof window === "undefined") return;
+
   try {
-    getAudioContext();
-    if ("speechSynthesis" in window) {
-      window.speechSynthesis.getVoices();
+    const ctx = getAudioContext();
+    if (ctx) {
+      if (ctx.state === "suspended") {
+        ctx.resume().catch(() => {});
+      }
+      // Pulso silencioso de 1 muestra para desbloquear audio en iOS/Android Safari y Chrome
+      const buffer = ctx.createBuffer(1, 1, 22050);
+      const source = ctx.createBufferSource();
+      source.buffer = buffer;
+      source.connect(ctx.destination);
+      source.start(0);
     }
   } catch {
-    // Ignorar en entornos sin soporte de audio
+    // Ignorar en entornos sin soporte de Web Audio
+  }
+
+  try {
+    if ("speechSynthesis" in window) {
+      const synth = window.speechSynthesis;
+      ensureVoicesLoaded();
+      synth.cancel();
+      synth.resume();
+
+      const silent = new SpeechSynthesisUtterance("");
+      silent.lang = "es-MX";
+      silent.volume = 0;
+      silent.rate = 1;
+      silentUnlockUtterance = silent;
+      silent.onend = () => {
+        if (silentUnlockUtterance === silent) {
+          silentUnlockUtterance = null;
+        }
+      };
+      silent.onerror = () => {
+        if (silentUnlockUtterance === silent) {
+          silentUnlockUtterance = null;
+        }
+      };
+      synth.speak(silent);
+    }
+  } catch {
+    // Ignorar en entornos sin soporte de síntesis de voz
   }
 }
 
@@ -45,12 +108,15 @@ export function playSuccessChime(): void {
   if (!ctx) return;
 
   try {
+    if (ctx.state === "suspended") {
+      ctx.resume().catch(() => {});
+    }
     const now = ctx.currentTime;
     // Acorde ascendente brillante tipo caja registradora: C6 -> E6 -> G6
     const notes = [
-      { freq: 1046.5, delay: 0, duration: 0.22, gain: 0.22 },
-      { freq: 1318.51, delay: 0.09, duration: 0.24, gain: 0.22 },
-      { freq: 1567.98, delay: 0.18, duration: 0.36, gain: 0.25 },
+      { freq: 1046.5, delay: 0, duration: 0.22, gain: 0.24 },
+      { freq: 1318.51, delay: 0.09, duration: 0.24, gain: 0.24 },
+      { freq: 1567.98, delay: 0.18, duration: 0.36, gain: 0.28 },
     ];
 
     notes.forEach(({ freq, delay, duration, gain: peak }) => {
@@ -92,13 +158,16 @@ export function playSuccessChime(): void {
   }
 }
 
-function selectMexicanVoice(
+function selectSpanishVoice(
   voices: SpeechSynthesisVoice[]
 ): SpeechSynthesisVoice | null {
   if (!voices.length) return null;
 
   const exactMx = voices.find((v) => v.lang.toLowerCase() === "es-mx");
   if (exactMx) return exactMx;
+
+  const exactEs = voices.find((v) => v.lang.toLowerCase() === "es-es");
+  if (exactEs) return exactEs;
 
   const latamEs = voices.find((v) =>
     ["es-us", "es-419", "es-co", "es-ar"].includes(v.lang.toLowerCase())
@@ -115,17 +184,14 @@ export function buildPaymentAnnouncementText(
 ): string {
   const spokenAmount = formatSpokenAmount(amount);
   const cleanConcept = concept?.trim() ?? "";
-  if (
-    cleanConcept &&
-    cleanConcept.toLowerCase() !== DEFAULT_CONCEPT
-  ) {
+  if (cleanConcept && cleanConcept.toLowerCase() !== DEFAULT_CONCEPT) {
     return `Pago recibido por ${spokenAmount} pesos. Concepto: ${cleanConcept}.`;
   }
   return `Pago recibido por ${spokenAmount} pesos.`;
 }
 
 /**
- * Anuncia en voz alta con es-MX:
+ * Anuncia en voz alta con es-MX (o es-ES / predeterminada):
  * "Pago recibido por [monto] pesos" o incluye el concepto si fue personalizado.
  */
 export function speakPaymentReceived(
@@ -145,29 +211,54 @@ export function speakPaymentReceived(
 
   try {
     const synth = window.speechSynthesis;
-    synth.cancel();
-
-    const message = buildPaymentAnnouncementText(amount, options?.concept);
-    const utterance = new SpeechSynthesisUtterance(message);
-    utterance.lang = "es-MX";
-    utterance.rate = 0.98;
-    utterance.pitch = 1.02;
-    utterance.volume = 1;
-
-    const voices = synth.getVoices();
-    const chosenVoice = selectMexicanVoice(voices);
-    if (chosenVoice) {
-      utterance.voice = chosenVoice;
+    if (pendingSpeakTimer !== null) {
+      window.clearTimeout(pendingSpeakTimer);
+      pendingSpeakTimer = null;
     }
 
-    // Pausa breve tras el timbre de caja para que la locución salga nítida
-    window.setTimeout(() => {
+    const message = buildPaymentAnnouncementText(amount, options?.concept);
+    const delayMs = options?.withChime === false ? 60 : 460;
+
+    const triggerSpeak = () => {
       try {
+        synth.cancel();
+        synth.resume();
+
+        const utterance = new SpeechSynthesisUtterance(message);
+        utterance.lang = "es-MX";
+        utterance.volume = 1;
+        utterance.rate = 1;
+        utterance.pitch = 1;
+
+        const voices = ensureVoicesLoaded();
+        const chosenVoice = selectSpanishVoice(voices);
+        if (chosenVoice) {
+          utterance.voice = chosenVoice;
+        }
+
+        // Mantener referencia a nivel de módulo para evitar recolección prematura en Chrome
+        activeUtterance = utterance;
+        utterance.onend = () => {
+          if (activeUtterance === utterance) {
+            activeUtterance = null;
+          }
+        };
+        utterance.onerror = () => {
+          if (activeUtterance === utterance) {
+            activeUtterance = null;
+          }
+        };
+
         synth.speak(utterance);
       } catch {
         // Ignorar error de síntesis
       }
-    }, options?.withChime === false ? 60 : 480);
+    };
+
+    pendingSpeakTimer = window.setTimeout(() => {
+      pendingSpeakTimer = null;
+      triggerSpeak();
+    }, delayMs);
 
     return true;
   } catch {
