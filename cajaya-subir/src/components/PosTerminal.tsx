@@ -721,8 +721,9 @@ export function PosTerminal({ initialTransactions }: PosTerminalProps) {
           <div className="mt-3.5 flex items-center justify-center gap-1.5 rounded-xl border border-[#E2E8F0] bg-[#F5F7FA] px-3 py-2 text-center">
             <ShieldCheck className="h-3.5 w-3.5 shrink-0 text-[#00A86B]" />
             <p className="text-[11px] font-semibold text-slate-600">
-              Compatible con CoDi en BBVA · Banorte · Santander · Nu · Mercado
-              Pago · Citibanamex
+              Compatible con cualquier app bancaria o billetera con CoDi en
+              México (BBVA, Banorte, Santander, Citibanamex, Nu, Mercado Pago,
+              HSBC y más).
             </p>
           </div>
 

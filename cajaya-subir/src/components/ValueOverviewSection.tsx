@@ -67,12 +67,12 @@ export function MerchantOverviewSection() {
             <AlertTriangle className="h-4 w-4" />
           </div>
           <h3 className="mt-3 text-sm font-extrabold text-[#0A2540]">
-            El problema actual
+            El problema en el mostrador
           </h3>
           <p className="mt-1.5 text-xs leading-relaxed text-slate-600">
-            Las terminales tradicionales cobran ~3.6% por venta y pedir
-            comprobantes por WhatsApp expone al comercio a capturas falsas o
-            demoras en la fila.
+            Cobrar con tarjetas cuesta ~3.6% por venta, y pedir comprobantes de
+            transferencias bancarias por WhatsApp retrasa la fila o expone al
+            negocio a capturas falsas.
           </p>
         </article>
 
@@ -81,12 +81,12 @@ export function MerchantOverviewSection() {
             <Volume2 className="h-4 w-4" />
           </div>
           <h3 className="mt-3 text-sm font-extrabold text-[#0A2540]">
-            La solución (Modelo Soundbox + CoDi)
+            Confirmación por voz al instante
           </h3>
           <p className="mt-1.5 text-xs leading-relaxed text-slate-600">
-            Convierte cualquier celular, tablet o computadora en una terminal de
-            mostrador con alerta de voz en tiempo real y liquidación directa vía
-            CoDi.
+            El cliente escanea el QR CoDi desde su banco y CajaYa anuncia en voz
+            alta el monto recibido al momento, sin que el cajero tenga que
+            revisar su teléfono.
           </p>
         </article>
 
@@ -95,12 +95,11 @@ export function MerchantOverviewSection() {
             <CheckCircle2 className="h-4 w-4" />
           </div>
           <h3 className="mt-3 text-sm font-extrabold text-[#0A2540]">
-            Beneficios para comercios en México
+            0% comisiones y control total
           </h3>
           <p className="mt-1.5 text-xs leading-relaxed text-slate-600">
-            0% comisiones, sin rentas mensuales ni hardware extra, compatible con
-            BBVA, Banorte, Santander, Nu y Mercado Pago, con estado de cuenta
-            descargable.
+            Liquidación directa a tu cuenta bancaria en México, compatible con
+            más de 30 bancos en SPEI/CoDi y estado de cuenta exportable a CSV.
           </p>
         </article>
       </div>
