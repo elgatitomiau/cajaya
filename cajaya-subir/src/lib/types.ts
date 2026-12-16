@@ -54,5 +54,15 @@ export interface PaymentStatusResponse {
   ok: boolean;
   transaction?: TransactionRecord;
   summary?: DailySummary;
+  transactions?: TransactionRecord[];
   error?: string;
 }
+
+export type TimeRangeFilter =
+  | "hoy"
+  | "ayer"
+  | "ultima_semana"
+  | "ultimo_mes"
+  | "ultimo_ano"
+  | "ultimos_3_anos"
+  | "ultimos_5_anos";

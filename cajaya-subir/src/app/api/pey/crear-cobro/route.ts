@@ -58,7 +58,7 @@ export async function POST(request: Request) {
     const amount = Math.round(parsedAmount * 100) / 100;
     const rawConcept =
       typeof body.concept === "string" ? body.concept.trim() : "";
-    const concept = (rawConcept || "Cobro CajaYa").slice(0, 40);
+    const concept = (rawConcept || "Cobro en mostrador").slice(0, 40);
     const isDemo = body.demoMode === true;
 
     const operationId = `cy_${crypto.randomBytes(6).toString("hex")}`;

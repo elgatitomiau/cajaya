@@ -47,7 +47,7 @@ export function NumericKeypad({
               type="button"
               disabled={disabled}
               onClick={() => onQuickAdd(chip)}
-              className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-semibold text-slate-700 transition hover:border-emerald-300 hover:bg-emerald-50 hover:text-emerald-800 active:scale-95 disabled:opacity-50"
+              className="rounded-xl border border-[#E2E8F0] bg-[#F5F7FA] px-3 py-1.5 text-xs font-semibold text-[#0A2540] tabular-nums transition hover:border-[#0A2540]/30 hover:bg-slate-200/70 active:scale-95 disabled:opacity-50"
             >
               +${chip}
             </button>
@@ -58,7 +58,7 @@ export function NumericKeypad({
           type="button"
           disabled={disabled}
           onClick={onClear}
-          className="inline-flex items-center gap-1 rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-600 transition hover:border-rose-200 hover:bg-rose-50 hover:text-rose-700 active:scale-95 disabled:opacity-50"
+          className="inline-flex items-center gap-1.5 rounded-xl border border-[#E2E8F0] bg-white px-3 py-1.5 text-xs font-semibold text-slate-600 transition hover:border-rose-200 hover:bg-rose-50 hover:text-rose-700 active:scale-95 disabled:opacity-50"
           aria-label="Limpiar monto"
         >
           <RotateCcw className="h-3.5 w-3.5" />
@@ -81,9 +81,9 @@ export function NumericKeypad({
                 disabled={disabled}
                 onClick={onBackspace}
                 aria-label="Borrar último dígito"
-                className="flex h-16 items-center justify-center rounded-2xl border border-slate-200 bg-slate-100 text-slate-700 shadow-xs transition hover:bg-slate-200 active:scale-95 disabled:opacity-50 sm:h-[72px]"
+                className="flex h-15 items-center justify-center rounded-xl border border-[#E2E8F0] bg-[#F5F7FA] text-[#0A2540] transition hover:bg-slate-200/70 active:scale-95 disabled:opacity-50 sm:h-[68px]"
               >
-                <Delete className="h-6 w-6" />
+                <Delete className="h-5 w-5" />
               </button>
             );
           }
@@ -96,7 +96,7 @@ export function NumericKeypad({
                 disabled={disabled}
                 onClick={onDecimal}
                 aria-label="Punto decimal"
-                className="flex h-16 items-center justify-center rounded-2xl border border-slate-200 bg-slate-50 text-2xl font-bold text-slate-800 shadow-xs transition hover:bg-slate-100 active:scale-95 disabled:opacity-50 sm:h-[72px]"
+                className="flex h-15 items-center justify-center rounded-xl border border-[#E2E8F0] bg-[#F5F7FA] text-2xl font-bold text-[#0A2540] tabular-nums transition hover:bg-slate-200/70 active:scale-95 disabled:opacity-50 sm:h-[68px]"
               >
                 .
               </button>
@@ -109,7 +109,7 @@ export function NumericKeypad({
               type="button"
               disabled={disabled}
               onClick={() => onDigit(key)}
-              className="flex h-16 items-center justify-center rounded-2xl border border-slate-200 bg-white text-2xl font-bold text-slate-900 shadow-xs transition hover:border-slate-300 hover:bg-slate-50 active:scale-95 disabled:opacity-50 sm:h-[72px] sm:text-[26px]"
+              className="flex h-15 items-center justify-center rounded-xl border border-[#E2E8F0] bg-white text-2xl font-bold text-[#0A2540] tabular-nums transition hover:border-slate-300 hover:bg-[#F5F7FA] active:scale-95 disabled:opacity-50 sm:h-[68px]"
             >
               {key}
             </button>

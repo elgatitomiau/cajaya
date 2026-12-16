@@ -1,52 +1,127 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import {
   AlertCircle,
   Loader2,
   QrCode,
-  Sparkles,
-  Store,
   Volume2,
   VolumeX,
 } from "lucide-react";
+import {
+  addCancelledId,
+  loadCancelledIds,
+  loadPersistedLedger,
+  loadVoiceMutedPreference,
+  mergeLedgers,
+  savePersistedLedger,
+  saveVoiceMutedPreference,
+  subscribeClientStorage,
+} from "@/lib/clientStorage";
 import { formatMXN } from "@/lib/format";
 import { primeSoundbox, speakPaymentReceived } from "@/lib/soundbox";
 import type {
   CreateChargeResponse,
-  DailySummary,
   PaymentStatusResponse,
   TransactionRecord,
 } from "@/lib/types";
-import { CashRegisterSummary } from "./CashRegisterSummary";
+import { BankStatementLedger } from "./BankStatementLedger";
+import { CajaYaLogo } from "./CajaYaLogo";
 import { NumericKeypad } from "./NumericKeypad";
 import { PaymentSuccessOverlay } from "./PaymentSuccessOverlay";
 import { QrPaymentModal } from "./QrPaymentModal";
 
 interface PosTerminalProps {
-  initialSummary: DailySummary;
+  initialTransactions: TransactionRecord[];
 }
 
 const POLL_INTERVAL_MS = 2000;
+const subscribeHydration = () => () => {};
 
-export function PosTerminal({ initialSummary }: PosTerminalProps) {
+export function PosTerminal({ initialTransactions }: PosTerminalProps) {
   const [amountInput, setAmountInput] = useState<string>("0");
   const [concept, setConcept] = useState<string>("");
-  const [demoMode, setDemoMode] = useState<boolean>(false);
-  const [muted, setMuted] = useState<boolean>(false);
+
+  const hydrated = useSyncExternalStore(
+    subscribeHydration,
+    () => true,
+    () => false
+  );
+
+  const muted = useSyncExternalStore(
+    subscribeClientStorage,
+    () => loadVoiceMutedPreference(),
+    () => false
+  );
 
   const [creatingCharge, setCreatingCharge] = useState<boolean>(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
-  const [showDemoHintInError, setShowDemoHintInError] = useState<boolean>(false);
 
   const [activeCharge, setActiveCharge] = useState<CreateChargeResponse | null>(
     null
   );
   const [paidTransaction, setPaidTransaction] =
     useState<TransactionRecord | null>(null);
-  const [summary, setSummary] = useState<DailySummary>(initialSummary);
+  const [remoteTransactions, setRemoteTransactions] =
+    useState<TransactionRecord[]>(initialTransactions);
+
+  const localLedgerRaw = useSyncExternalStore(
+    subscribeClientStorage,
+    () => {
+      if (typeof window === "undefined") return "[]";
+      return window.localStorage.getItem("cajaya:ledger:v1") ?? "[]";
+    },
+    () => "[]"
+  );
+
+  const transactions = useMemo(() => {
+    if (!hydrated) return initialTransactions;
+    let localRecords: TransactionRecord[] = [];
+    try {
+      const parsed = JSON.parse(localLedgerRaw) as unknown;
+      if (Array.isArray(parsed)) {
+        localRecords = parsed as TransactionRecord[];
+      }
+    } catch {
+      localRecords = loadPersistedLedger();
+    }
+    return mergeLedgers(localRecords, remoteTransactions, loadCancelledIds());
+  }, [hydrated, initialTransactions, localLedgerRaw, remoteTransactions]);
 
   const announcedIdsRef = useRef<Set<string>>(new Set());
+
+  // Sincronizar movimientos locales y consultar actualizaciones pendientes en el servidor
+  useEffect(() => {
+    const merged = mergeLedgers(
+      loadPersistedLedger(),
+      initialTransactions,
+      loadCancelledIds()
+    );
+    savePersistedLedger(merged);
+
+    fetch("/api/pey/estado", { cache: "no-store" })
+      .then((res) =>
+        res.ok ? (res.json() as Promise<PaymentStatusResponse>) : null
+      )
+      .then((data) => {
+        if (!data?.ok || !data.transactions) return;
+        setRemoteTransactions(data.transactions);
+        const refreshed = mergeLedgers(
+          loadPersistedLedger(),
+          data.transactions,
+          loadCancelledIds()
+        );
+        savePersistedLedger(refreshed);
+      })
+      .catch(() => {});
+  }, [initialTransactions]);
 
   const numericAmount = useMemo(() => {
     const parsed = Number.parseFloat(amountInput);
@@ -55,9 +130,12 @@ export function PosTerminal({ initialSummary }: PosTerminalProps) {
 
   const canCharge = numericAmount >= 1 && !creatingCharge;
 
+  const handleToggleMute = () => {
+    saveVoiceMutedPreference(!muted);
+  };
+
   const handleDigit = useCallback((digit: string) => {
     setErrorMessage(null);
-    setShowDemoHintInError(false);
     setAmountInput((prev) => {
       if (prev === "0") return digit;
       if (prev.includes(".")) {
@@ -88,13 +166,11 @@ export function PosTerminal({ initialSummary }: PosTerminalProps) {
 
   const handleClear = useCallback(() => {
     setErrorMessage(null);
-    setShowDemoHintInError(false);
     setAmountInput("0");
   }, []);
 
   const handleQuickAdd = useCallback((value: number) => {
     setErrorMessage(null);
-    setShowDemoHintInError(false);
     setAmountInput((prev) => {
       const current = Number.parseFloat(prev);
       const base = Number.isFinite(current) ? current : 0;
@@ -103,7 +179,7 @@ export function PosTerminal({ initialSummary }: PosTerminalProps) {
     });
   }, []);
 
-  // Soporte de teclado físico para uso rápido en tablet/laptop
+  // Soporte de teclado físico
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (activeCharge || paidTransaction) return;
@@ -137,12 +213,21 @@ export function PosTerminal({ initialSummary }: PosTerminalProps) {
   ]);
 
   const confirmPaymentReceived = useCallback(
-    (tx: TransactionRecord, nextSummary?: DailySummary) => {
+    (tx: TransactionRecord, latestRemote?: TransactionRecord[]) => {
       setActiveCharge(null);
       setPaidTransaction(tx);
-      if (nextSummary) {
-        setSummary(nextSummary);
+
+      if (latestRemote) {
+        setRemoteTransactions(latestRemote);
       }
+
+      const merged = mergeLedgers(
+        loadPersistedLedger(),
+        latestRemote ? [...latestRemote, tx] : [tx],
+        loadCancelledIds()
+      );
+      savePersistedLedger(merged);
+
       if (!announcedIdsRef.current.has(tx.id)) {
         announcedIdsRef.current.add(tx.id);
         speakPaymentReceived(tx.amount, { muted });
@@ -151,7 +236,7 @@ export function PosTerminal({ initialSummary }: PosTerminalProps) {
     [muted]
   );
 
-  // Sondeo cada 1.5 segundos mientras el modal QR está abierto
+  // Polling cada 2 segundos a /api/pey/estado mientras el modal QR está abierto
   useEffect(() => {
     if (!activeCharge) return;
 
@@ -168,15 +253,21 @@ export function PosTerminal({ initialSummary }: PosTerminalProps) {
         const data = (await res.json()) as PaymentStatusResponse;
         if (cancelled || !data.ok) return;
 
-        if (data.summary) {
-          setSummary(data.summary);
+        if (data.transactions) {
+          setRemoteTransactions(data.transactions);
+          const merged = mergeLedgers(
+            loadPersistedLedger(),
+            data.transactions,
+            loadCancelledIds()
+          );
+          savePersistedLedger(merged);
         }
 
         if (data.transaction?.status === "PAGADO") {
-          confirmPaymentReceived(data.transaction, data.summary);
+          confirmPaymentReceived(data.transaction, data.transactions);
         }
       } catch {
-        // Reintentar en el siguiente ciclo de 1.5s sin interrumpir la pantalla QR
+        // Reintentar en el siguiente intervalo de 2 segundos
       }
     };
 
@@ -187,7 +278,7 @@ export function PosTerminal({ initialSummary }: PosTerminalProps) {
     };
   }, [activeCharge, confirmPaymentReceived]);
 
-  const startCharge = async (overrideDemo?: boolean) => {
+  const startCharge = async () => {
     if (numericAmount < 1) {
       setErrorMessage("Ingresa un monto de al menos $1.00 MXN para cobrar.");
       return;
@@ -196,9 +287,6 @@ export function PosTerminal({ initialSummary }: PosTerminalProps) {
     primeSoundbox();
     setCreatingCharge(true);
     setErrorMessage(null);
-    setShowDemoHintInError(false);
-
-    const useDemo = overrideDemo ?? demoMode;
 
     try {
       const response = await fetch("/api/pey/crear-cobro", {
@@ -207,22 +295,39 @@ export function PosTerminal({ initialSummary }: PosTerminalProps) {
         body: JSON.stringify({
           amount: numericAmount,
           concept: concept.trim(),
-          demoMode: useDemo,
         }),
       });
 
       const data = (await response.json()) as CreateChargeResponse;
 
       if (!response.ok || !data.ok) {
-        const msg =
-          data.error ?? "No se pudo crear el cobro CoDi. Intenta de nuevo.";
-        setErrorMessage(msg);
-        if (msg.includes("PEY_API_KEY")) {
-          setShowDemoHintInError(true);
-        }
+        setErrorMessage(
+          data.error ?? "No se pudo generar el cobro CoDi. Intenta de nuevo."
+        );
         return;
       }
 
+      const newPendingRecord: TransactionRecord = {
+        id: data.operationId,
+        peyId: data.peyId,
+        numRef: data.numRef,
+        amount: data.amount,
+        concept: data.concept || "Cobro en mostrador",
+        status: "PENDIENTE",
+        qrString: data.qrString,
+        qrImage: data.qrImage,
+        folio: null,
+        createdAt: new Date().toISOString(),
+        paidAt: null,
+        isDemo: false,
+      };
+
+      const merged = mergeLedgers(
+        loadPersistedLedger(),
+        [newPendingRecord],
+        loadCancelledIds()
+      );
+      savePersistedLedger(merged);
       setActiveCharge(data);
     } catch {
       setErrorMessage(
@@ -233,25 +338,43 @@ export function PosTerminal({ initialSummary }: PosTerminalProps) {
     }
   };
 
-  const handleSimulateDemoPayment = async () => {
-    if (!activeCharge) return;
-    const res = await fetch("/api/pey/simular", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ operationId: activeCharge.operationId }),
+  const handleViewPendingQr = (tx: TransactionRecord) => {
+    primeSoundbox();
+    setErrorMessage(null);
+    setActiveCharge({
+      ok: true,
+      operationId: tx.id,
+      peyId: tx.peyId,
+      numRef: tx.numRef,
+      amount: tx.amount,
+      concept: tx.concept || "Cobro en mostrador",
+      status: tx.status,
+      qrString: tx.qrString,
+      qrImage: tx.qrImage,
+      isDemo: tx.isDemo,
     });
-    if (!res.ok) return;
+  };
 
-    // Consultar inmediatamente estado actualizado para disparar el flujo idéntico al webhook
-    const statusRes = await fetch(
-      `/api/pey/estado?id=${encodeURIComponent(activeCharge.operationId)}`,
-      { cache: "no-store" }
+  const handleCancelPending = async (target: { id: string }) => {
+    addCancelledId(target.id);
+    if (activeCharge?.operationId === target.id) {
+      setActiveCharge(null);
+    }
+
+    const updatedLocal = loadPersistedLedger().filter(
+      (item) => item.id !== target.id
     );
-    if (statusRes.ok) {
-      const data = (await statusRes.json()) as PaymentStatusResponse;
-      if (data.transaction?.status === "PAGADO") {
-        confirmPaymentReceived(data.transaction, data.summary);
-      }
+    savePersistedLedger(updatedLocal);
+    setRemoteTransactions((prev) =>
+      prev.filter((item) => item.id !== target.id)
+    );
+
+    try {
+      await fetch(`/api/pey/estado?id=${encodeURIComponent(target.id)}`, {
+        method: "DELETE",
+      });
+    } catch {
+      // El cobro ya quedó eliminado del almacenamiento esencial local
     }
   };
 
@@ -279,46 +402,32 @@ export function PosTerminal({ initialSummary }: PosTerminalProps) {
   }, [amountInput, numericAmount]);
 
   return (
-    <div className="mx-auto flex min-h-screen w-full max-w-xl flex-col px-4 py-4 sm:px-6 sm:py-6">
-      {/* Barra superior */}
-      <header className="flex flex-wrap items-center justify-between gap-3 pb-4">
-        <div className="flex items-center gap-2.5">
-          <div className="flex h-10 w-10 items-center justify-center rounded-2xl bg-emerald-600 text-white shadow-sm">
-            <Store className="h-5 w-5" />
-          </div>
-          <div>
-            <h1 className="text-xl font-extrabold tracking-tight text-slate-950">
-              CajaYa
-            </h1>
-            <p className="text-xs font-medium text-slate-500">
-              Mostrador instantáneo · 0% comisión
-            </p>
-          </div>
-        </div>
+    <div className="mx-auto flex min-h-screen w-full max-w-2xl flex-col px-4 py-5 sm:px-6 sm:py-7">
+      {/* Encabezado limpio de banca / POS */}
+      <header className="flex flex-wrap items-center justify-between gap-3 pb-5">
+        <CajaYaLogo />
 
         <div className="flex items-center gap-2">
           <button
             type="button"
-            onClick={() => setMuted((prev) => !prev)}
-            className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-bold transition ${
+            onClick={handleToggleMute}
+            className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-semibold transition ${
               muted
-                ? "border-slate-200 bg-white text-slate-500"
-                : "border-emerald-200 bg-emerald-50 text-emerald-800"
+                ? "border-[#E2E8F0] bg-white text-slate-500 hover:text-[#0A2540]"
+                : "border-emerald-200 bg-emerald-50 text-[#0A2540]"
             }`}
-            title={
-              muted
-                ? "Activar alertas de voz"
-                : "Silenciar alertas de voz"
+            aria-label={
+              muted ? "Activar alertas de voz" : "Silenciar alertas de voz"
             }
           >
             {muted ? (
               <>
-                <VolumeX className="h-3.5 w-3.5" />
-                Silenciada
+                <VolumeX className="h-3.5 w-3.5 text-slate-400" />
+                Bocina silenciada
               </>
             ) : (
               <>
-                <Volume2 className="h-3.5 w-3.5" />
+                <Volume2 className="h-3.5 w-3.5 text-[#00A86B]" />
                 Bocina activa
               </>
             )}
@@ -327,68 +436,50 @@ export function PosTerminal({ initialSummary }: PosTerminalProps) {
           <button
             type="button"
             onClick={handleTestVoice}
-            className="rounded-full border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 transition hover:bg-slate-50 active:scale-95"
+            className="rounded-full border border-[#E2E8F0] bg-white px-3 py-1.5 text-xs font-semibold text-[#0A2540] transition hover:bg-slate-50 active:scale-95"
           >
-            Probar voz
+            Probar audio
           </button>
         </div>
       </header>
 
-      {/* Panel principal del Mostrador */}
+      {/* Cuerpo principal */}
       <main className="flex-1 space-y-5">
+        {/* Tarjeta del mostrador */}
         <section
           aria-label="Mostrador de cobro"
-          className="rounded-3xl border border-slate-200/90 bg-white p-5 shadow-sm sm:p-6"
+          className="rounded-2xl border border-[#E2E8F0] bg-white p-5 sm:p-6"
         >
-          {/* Selector discreto de entorno */}
-          <div className="mb-4 flex items-center justify-between gap-2">
-            <span className="text-xs font-bold tracking-wider text-slate-400 uppercase">
-              Cobro en pesos (MXN)
-            </span>
-
-            <button
-              type="button"
-              onClick={() => {
-                setDemoMode((prev) => !prev);
-                setErrorMessage(null);
-                setShowDemoHintInError(false);
-              }}
-              className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-bold transition ${
-                demoMode
-                  ? "border-amber-300 bg-amber-50 text-amber-800"
-                  : "border-slate-200 bg-slate-50 text-slate-600 hover:bg-slate-100"
-              }`}
-            >
-              <Sparkles className="h-3 w-3" />
-              {demoMode ? "Modo Prueba activo" : "Modo En Vivo"}
-            </button>
-          </div>
-
-          {/* Pantalla de monto */}
-          <div className="rounded-2xl border border-slate-200 bg-slate-950 px-5 py-5 text-right text-white">
-            <p className="text-xs font-semibold tracking-wider text-emerald-400 uppercase">
-              Monto a cobrar
-            </p>
+          {/* Pantalla de importe en azul marino bancario */}
+          <div className="rounded-xl bg-[#0A2540] px-5 py-5 text-right text-white">
+            <div className="flex items-center justify-between text-left">
+              <span className="text-[11px] font-bold tracking-wider text-slate-300 uppercase">
+                Importe en MXN
+              </span>
+              <span className="text-[11px] font-semibold text-[#00A86B]">
+                0% comisión
+              </span>
+            </div>
             <p
-              className="mt-1 truncate font-mono text-4xl font-extrabold tracking-tight tabular-nums sm:text-5xl"
+              className="mt-1.5 truncate text-4xl font-extrabold tracking-tight text-white tabular-nums sm:text-5xl"
               aria-live="polite"
             >
               {displayAmount}
             </p>
-            <p className="mt-1 text-xs text-slate-400">
+            <p className="mt-1 text-xs font-medium text-slate-300 tabular-nums">
               {numericAmount < 1
-                ? "Monto mínimo para cobrar: $1.00 MXN"
-                : `${formatMXN(numericAmount)} · Liquidación inmediata`}
+                ? "Monto mínimo: $1.00 MXN"
+                : `${formatMXN(numericAmount)} · Liquidación directa`}
             </p>
           </div>
 
-          {/* Concepto o nota corta */}
+          {/* Nota o concepto opcional */}
           <div className="mt-4">
             <label
               htmlFor="concept-input"
-              className="mb-1.5 block text-xs font-bold text-slate-700"
+              className="mb-1.5 block text-xs font-bold text-[#0A2540]"
             >
-              Nota o concepto (opcional)
+              Concepto o nota (opcional)
             </label>
             <input
               id="concept-input"
@@ -398,7 +489,7 @@ export function PosTerminal({ initialSummary }: PosTerminalProps) {
               onChange={(e) => setConcept(e.target.value)}
               placeholder="Ej. Orden de tacos"
               disabled={creatingCharge}
-              className="w-full rounded-2xl border border-slate-200 bg-slate-50 px-4 py-3 text-sm font-medium text-slate-900 placeholder:text-slate-400 focus:border-emerald-500 focus:bg-white focus:outline-none focus:ring-2 focus:ring-emerald-500/20 disabled:opacity-60"
+              className="w-full rounded-xl border border-[#E2E8F0] bg-[#F5F7FA] px-4 py-3 text-sm font-medium text-[#0A2540] placeholder:text-slate-400 focus:border-[#0A2540] focus:bg-white focus:outline-none disabled:opacity-60"
             />
           </div>
 
@@ -414,45 +505,30 @@ export function PosTerminal({ initialSummary }: PosTerminalProps) {
             />
           </div>
 
-          {/* Alerta de error clara */}
+          {/* Alerta de error */}
           {errorMessage && (
             <div
               role="alert"
-              className="mt-4 rounded-2xl border border-rose-200 bg-rose-50 p-3.5 text-left"
+              className="mt-4 flex items-start gap-2.5 rounded-xl border border-rose-200 bg-rose-50 p-3.5 text-left"
             >
-              <div className="flex items-start gap-2.5">
-                <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-rose-600" />
-                <div className="flex-1 text-xs leading-relaxed font-medium text-rose-800">
-                  <p>{errorMessage}</p>
-                  {showDemoHintInError && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setDemoMode(true);
-                        void startCharge(true);
-                      }}
-                      className="mt-2 inline-flex items-center gap-1.5 rounded-xl bg-amber-500 px-3 py-1.5 text-xs font-bold text-slate-950 transition hover:bg-amber-400"
-                    >
-                      <Sparkles className="h-3.5 w-3.5" />
-                      Activar Modo Prueba y generar QR ahora
-                    </button>
-                  )}
-                </div>
-              </div>
+              <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-rose-600" />
+              <p className="text-xs leading-relaxed font-medium text-rose-800">
+                {errorMessage}
+              </p>
             </div>
           )}
 
-          {/* Botón principal de cobro */}
+          {/* Botón principal en verde esmeralda #00A86B */}
           <button
             type="button"
             disabled={!canCharge}
             onClick={() => void startCharge()}
-            className="mt-5 flex w-full items-center justify-center gap-2.5 rounded-2xl bg-emerald-600 px-6 py-4.5 text-base font-extrabold text-white shadow-md shadow-emerald-600/20 transition hover:bg-emerald-700 active:scale-[0.99] disabled:cursor-not-allowed disabled:bg-slate-200 disabled:text-slate-400 disabled:shadow-none sm:text-lg"
+            className="mt-5 flex w-full items-center justify-center gap-2.5 rounded-xl bg-[#00A86B] px-6 py-4 text-base font-extrabold text-white transition hover:bg-[#00945E] active:scale-[0.99] disabled:cursor-not-allowed disabled:bg-slate-200 disabled:text-slate-400 sm:text-lg"
           >
             {creatingCharge ? (
               <>
                 <Loader2 className="h-5 w-5 animate-spin" />
-                Generando cobro CoDi...
+                Generando código CoDi...
               </>
             ) : (
               <>
@@ -463,30 +539,34 @@ export function PosTerminal({ initialSummary }: PosTerminalProps) {
           </button>
         </section>
 
-        {/* Corte de Caja en vivo debajo del teclado */}
-        <CashRegisterSummary summary={summary} />
+        {/* Estado de Cuenta y Movimientos */}
+        <BankStatementLedger
+          transactions={transactions}
+          hydrated={hydrated}
+          onViewQr={handleViewPendingQr}
+          onCancelPending={(tx) => void handleCancelPending(tx)}
+        />
       </main>
 
-      {/* Pie de cumplimiento Hackatón */}
-      <footer className="mt-8 border-t border-slate-200/80 pt-4 text-center">
+      {/* Pie discreto de una sola línea */}
+      <footer className="mt-8 border-t border-[#E2E8F0] pt-4 text-center">
         <p className="text-xs font-medium text-slate-500">
-          Desarrollado durante el Hackatón México 2026 · Integración
-          independiente con CoDi vía API de Pey
+          CajaYa · Terminal CoDi con liquidación directa
         </p>
       </footer>
 
-      {/* Modal QR pantalla completa */}
+      {/* Modal QR */}
       {activeCharge && (
         <QrPaymentModal
           charge={activeCharge}
-          onClose={() => setActiveCharge(null)}
-          onSimulateSuccess={
-            activeCharge.isDemo ? handleSimulateDemoPayment : undefined
+          onDismiss={() => setActiveCharge(null)}
+          onCancelCharge={() =>
+            void handleCancelPending({ id: activeCharge.operationId })
           }
         />
       )}
 
-      {/* Pantalla verde de pago recibido */}
+      {/* Pantalla verde de confirmación */}
       {paidTransaction && (
         <PaymentSuccessOverlay
           transaction={paidTransaction}

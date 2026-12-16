@@ -196,6 +196,31 @@ function getMexicoDateKey(isoDate: string): string {
   }).format(new Date(isoDate));
 }
 
+export async function getAllTransactions(): Promise<TransactionRecord[]> {
+  const all = await loadAllTransactions();
+  return all.sort(
+    (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
+  );
+}
+
+export async function deletePendingTransaction(id: string): Promise<boolean> {
+  const normalized = id.trim();
+  if (!normalized) return false;
+  const all = await loadAllTransactions();
+  const next = all.filter(
+    (item) =>
+      !(
+        item.status === "PENDIENTE" &&
+        (item.id === normalized ||
+          item.peyId === normalized ||
+          item.numRef === normalized)
+      )
+  );
+  if (next.length === all.length) return false;
+  await saveAllTransactions(next);
+  return true;
+}
+
 export async function getDailySummary(): Promise<DailySummary> {
   const all = await loadAllTransactions();
   const todayKey = getMexicoDateKey(new Date().toISOString());
